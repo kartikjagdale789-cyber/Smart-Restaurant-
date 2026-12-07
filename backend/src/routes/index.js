@@ -1,0 +1,43 @@
+import { Router } from 'express';
+import mongoose from 'mongoose';
+import authRoutes from './authRoutes.js';
+import categoryRoutes from './categoryRoutes.js';
+import customerRoutes from './customerRoutes.js';
+import menuRoutes from './menuRoutes.js';
+import offerRoutes from './offerRoutes.js';
+import restaurantRoutes from './restaurantRoutes.js';
+import roleRoutes from './roleRoutes.js';
+import tableRoutes from './tableRoutes.js';
+import uploadRoutes from './uploadRoutes.js';
+import userRoutes from './userRoutes.js';
+
+const router = Router();
+
+router.get('/health', (_req, res) => {
+  const dbState = mongoose.connection.readyState;
+  const dbStatus = dbState === 1 ? 'connected' : 'disconnected';
+
+  res.status(200).json({
+    success: true,
+    message: 'RestaurantOS API is running',
+    data: {
+      service: 'restaurantos-backend',
+      phase: 2,
+      database: dbStatus,
+      timestamp: new Date().toISOString(),
+    },
+  });
+});
+
+router.use('/auth', authRoutes);
+router.use('/restaurants', restaurantRoutes);
+router.use('/users', userRoutes);
+router.use('/roles', roleRoutes);
+router.use('/categories', categoryRoutes);
+router.use('/menu', menuRoutes);
+router.use('/offers', offerRoutes);
+router.use('/tables', tableRoutes);
+router.use('/customer', customerRoutes);
+router.use('/uploads', uploadRoutes);
+
+export default router;
