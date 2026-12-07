@@ -258,3 +258,34 @@ Handshake authentication requires either `auth: { token: "<JWT>" }` (staff/kitch
 - **Staff Room** (`restaurant:{id}:staff`): `staff:new-order`, `staff:order-accepted`, `staff:order-rejected`, `staff:order-sent-to-kitchen`, `staff:order-preparing`, `staff:order-ready`, `staff:order-served`, `staff:order-delayed`
 - **Kitchen Station Rooms** (`restaurant:{id}:station:{stationId}` & `restaurant:{id}:kds`): `kitchen:new-ticket`, `kitchen:ticket-accepted`, `kitchen:ticket-started`, `kitchen:ticket-ready`, `kitchen:ticket-cancelled`, `kitchen:ticket-priority`, `kitchen:ticket-delayed`
 - **Notifications**: `notification:new`
+
+---
+
+## 13. Phase 4 — POS, Billing, Payments, Refunds & Sales Reports
+
+### POS Endpoints (Protected — `operate_pos`)
+- `GET /api/pos/workspace` — Returns tables with active billing status, open walk-in/table orders, active categories, and orderable menu items
+- `GET /api/pos/orders` — Lists POS-eligible orders
+- `POST /api/pos/orders` — Creates a table or Walk-In (`tableId: null`) POS order (`sendToKitchen` optional)
+- `PUT /api/pos/orders/:orderId/items` — Modifies items on unbilled/unpaid orders and recalculates subtotal, tax, and service charge on backend
+- `PATCH /api/pos/orders/:orderId/discount` — Applies fixed/percentage discount (`apply_discount`: Owner/Manager only)
+
+### Billing & Invoices (Protected — `operate_pos`)
+- `POST /api/billing/orders/:orderId/invoice` — Generates (or idempotently returns) an immutable `Invoice` with restaurant snapshot, item prices, CGST/SGST split, service charge, and rounding
+- `GET /api/billing/invoices` — Lists invoices (`search`, `paymentStatus`, `from`, `to`, `page`, `limit`)
+- `GET /api/billing/invoices/:id` — Returns full invoice snapshot alongside `payments` and `refunds`
+
+### Payments
+- `GET /api/payments/gateway-status` — Reports whether Razorpay credentials are configured
+- `GET /api/payments` — Lists payment transactions (`method`, `status`, `invoiceId`, `from`, `to`)
+- `POST /api/payments/invoices/:invoiceId/record` — Records Cash, UPI, Card, Partial, or Split payments (`{ payments: [{ method, amount, upiReference }] }`) with idempotency and overpayment protection
+- `POST /api/payments/invoices/:invoiceId/razorpay/order` — Creates a Razorpay gateway order (returns `503` if unconfigured)
+- `POST /api/payments/razorpay/verify` — Verifies HMAC-SHA256 `razorpay_signature` and records online payment
+- `POST /api/payments/razorpay/webhook` — Public webhook verifying `x-razorpay-signature` against `RAZORPAY_WEBHOOK_SECRET`
+
+### Refunds
+- `GET /api/refunds` — Lists refund audit history (`operate_pos`)
+- `POST /api/refunds/payments/:paymentId` — Processes partial or full refund (`process_refund`: Owner/Manager only), rejects excessive amounts, and calls Razorpay Refund API for gateway payments
+
+### Sales Reports (Protected — `view_sales_reports`)
+- `GET /api/reports/sales` — Returns `todaySales`, `periodSales`, `netSales`, `cashTotal`, `upiTotal`, `onlineTotal`, `cardTotal`, `totalRefunds`, `pendingPaymentsAmount`, `paidOrdersCount`, `unpaidOrdersCount`, `dailyBreakdown`, `paymentMethodBreakdown`, and `recentAuditLogs`

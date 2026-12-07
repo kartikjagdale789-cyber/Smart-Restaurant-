@@ -1,4 +1,4 @@
-# RestaurantOS — Phase 1, Phase 2 & Phase 3
+# RestaurantOS — Phases 1, 2, 3 & 4
 
 RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Application built with the MERN stack (**MongoDB, Express.js, React.js, Node.js, Socket.IO**) and **Tailwind CSS**.
 
@@ -15,9 +15,14 @@ RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Applicati
   - **Mobile-First Customer QR Ordering**: Separate customer layout (`/menu/:restaurantSlug/table/:qrToken`), customization modal, persistent table-scoped cart, and server-authoritative checkout
 - **Phase 3 (Staff Dashboard, KDS, Station Routing & Real-Time Socket.IO)**:
   - **Staff & Waiter Dashboard** (`/staff/*`): Overview KPIs, New/Active/Preparing/Ready/Served/History queues, Accept/Reject (mandatory reason), atomic one-click **SEND TO KITCHEN**, priority management, and Mark Served
-  - **Kitchen Station Management** (`/admin/kitchen-stations`): 6 auto-seeded default stations (`Indian Kitchen`, `Chinese Kitchen`, `Pizza Station`, `Beverage Counter`, `Dessert Counter`, `Main Kitchen`), staff-to-station assignment, fallback station warnings, and live station ticket counts
-  - **Kitchen Display System (KDS)** (`/kds`): Full-screen dark high-contrast touch display with live clock, server-timestamped elapsed timers, priority indicators, delay alerts, sound toggle, and station-locked access for Kitchen Staff
+  - **Kitchen Station Management** (`/admin/kitchen-stations`): 6 auto-seeded default stations, staff-to-station assignment, fallback warnings, and live ticket counts
+  - **Kitchen Display System (KDS)** (`/kds`): Full-screen dark touch display with live clock, server-timestamped elapsed timers, priority indicators, delay alerts, sound toggle, and station-locked access
   - **Real-Time Socket.IO Sync & Notifications**: Authenticated restaurant/station/session rooms, live customer tracking updates, reconnection resync, and persistent notification center
+- **Phase 4 (POS, Billing, Invoices, Payments, Refunds & Sales Reports)**:
+  - **POS Terminal** (`/pos/terminal`): Table-linked and Walk-In orders, item add/edit/remove, Manager/Owner discounts, configurable CGST/SGST & Service Charge, bill rounding, and server-calculated totals
+  - **Immutable GST Invoices** (`/pos/invoices`): Unique invoice numbers, preserved restaurant & item snapshots, PDF download (`jsPDF`), and receipt print layout
+  - **Multi-Method Payments & Refunds** (`/pos/transactions`): Cash, UPI, Card, Split Payments, Partial Payments with balance tracking, Razorpay gateway + HMAC signature/webhook verification, idempotency protection, and audited full/partial Refunds
+  - **Sales & Billing Dashboard** (`/pos/reports`): Live revenue KPIs, payment method breakdown, daily sales vs refunds Recharts charts, date filters, CSV export, and billing audit logs
 
 ---
 
@@ -158,6 +163,7 @@ Edit `backend/.env` and configure:
 - `JWT_SECRET`: A strong random secret key
 - `CLIENT_URL`: Frontend URL (default `http://localhost:5173`)
 - Optional `SMTP_*` variables for Forgot Password email delivery (without SMTP, Forgot Password explicitly reports pending email configuration)
+- Optional Razorpay Online Payment Gateway variables (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) — required only if enabling live Razorpay online payments and refunds; Cash, UPI, Card, Split, and Partial payments work out of the box.
 
 Start the backend:
 ```bash

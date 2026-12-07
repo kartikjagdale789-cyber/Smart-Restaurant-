@@ -17,6 +17,40 @@ const restaurantSettingsSchema = new mongoose.Schema(
       min: 0,
       max: 50,
     },
+    cgstRate: {
+      type: Number,
+      default: 2.5,
+      min: 0,
+      max: 25,
+    },
+    sgstRate: {
+      type: Number,
+      default: 2.5,
+      min: 0,
+      max: 25,
+    },
+    serviceChargeEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    serviceChargeRate: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 30,
+    },
+    roundingMode: {
+      type: String,
+      enum: ['two_decimals', 'nearest_integer'],
+      default: 'two_decimals',
+    },
+    invoicePrefix: {
+      type: String,
+      default: 'INV',
+      trim: true,
+      uppercase: true,
+      maxlength: 10,
+    },
     orderNotifications: {
       type: Boolean,
       default: true,

@@ -32,6 +32,12 @@ export function SettingsPage() {
     timezone: 'Asia/Kolkata',
     taxEnabled: true,
     defaultTaxRate: 5,
+    cgstRate: 2.5,
+    sgstRate: 2.5,
+    serviceChargeEnabled: false,
+    serviceChargeRate: 0,
+    roundingMode: 'two_decimals',
+    invoicePrefix: 'INV',
     orderNotifications: true,
     lowStockAlerts: true,
   });
@@ -51,6 +57,12 @@ export function SettingsPage() {
             timezone: rest.settings.timezone || 'Asia/Kolkata',
             taxEnabled: Boolean(rest.settings.taxEnabled),
             defaultTaxRate: rest.settings.defaultTaxRate ?? 5,
+            cgstRate: rest.settings.cgstRate ?? 2.5,
+            sgstRate: rest.settings.sgstRate ?? 2.5,
+            serviceChargeEnabled: Boolean(rest.settings.serviceChargeEnabled),
+            serviceChargeRate: rest.settings.serviceChargeRate ?? 0,
+            roundingMode: rest.settings.roundingMode || 'two_decimals',
+            invoicePrefix: rest.settings.invoicePrefix || 'INV',
             orderNotifications: Boolean(rest.settings.orderNotifications),
             lowStockAlerts: Boolean(rest.settings.lowStockAlerts),
           });
@@ -73,11 +85,19 @@ export function SettingsPage() {
 
     setSaving(true);
     try {
+      const cgst = Number(settings.cgstRate) || 0;
+      const sgst = Number(settings.sgstRate) || 0;
       const updated = await restaurantService.updateRestaurant(restaurant._id, {
         settings: {
           timezone: settings.timezone,
           taxEnabled: settings.taxEnabled,
-          defaultTaxRate: Number(settings.defaultTaxRate) || 0,
+          cgstRate: cgst,
+          sgstRate: sgst,
+          defaultTaxRate: cgst + sgst,
+          serviceChargeEnabled: settings.serviceChargeEnabled,
+          serviceChargeRate: Number(settings.serviceChargeRate) || 0,
+          roundingMode: settings.roundingMode,
+          invoicePrefix: settings.invoicePrefix.trim().toUpperCase() || 'INV',
           orderNotifications: settings.orderNotifications,
           lowStockAlerts: settings.lowStockAlerts,
         },
@@ -139,17 +159,92 @@ export function SettingsPage() {
                   />
 
                   <Input
-                    label="Default GST / Tax Rate (%)"
-                    name="defaultTaxRate"
+                    label="Invoice Number Prefix"
+                    name="invoicePrefix"
+                    maxLength={10}
+                    value={settings.invoicePrefix}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, invoicePrefix: e.target.value }))
+                    }
+                    disabled={!canEditSettings}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <Input
+                    label="CGST Rate (%)"
+                    name="cgstRate"
                     type="number"
                     min="0"
-                    max="50"
+                    max="25"
                     step="0.5"
-                    value={settings.defaultTaxRate}
+                    value={settings.cgstRate}
                     onChange={(e) =>
-                      setSettings((prev) => ({ ...prev, defaultTaxRate: e.target.value }))
+                      setSettings((prev) => ({ ...prev, cgstRate: e.target.value }))
                     }
                     disabled={!canEditSettings || !settings.taxEnabled}
+                  />
+                  <Input
+                    label="SGST Rate (%)"
+                    name="sgstRate"
+                    type="number"
+                    min="0"
+                    max="25"
+                    step="0.5"
+                    value={settings.sgstRate}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, sgstRate: e.target.value }))
+                    }
+                    disabled={!canEditSettings || !settings.taxEnabled}
+                  />
+                  <Select
+                    label="Bill Rounding"
+                    name="roundingMode"
+                    value={settings.roundingMode}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, roundingMode: e.target.value }))
+                    }
+                    options={[
+                      { value: 'two_decimals', label: 'Exact (2 Decimals)' },
+                      { value: 'nearest_integer', label: 'Round to Nearest Whole' },
+                    ]}
+                    disabled={!canEditSettings}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-3.5">
+                    <div>
+                      <p className="text-sm font-medium text-slate-900">Service Charge</p>
+                      <p className="text-xs text-slate-500">
+                        Apply configurable service charge to POS bills.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.serviceChargeEnabled}
+                      disabled={!canEditSettings}
+                      onChange={(e) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          serviceChargeEnabled: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                  </label>
+                  <Input
+                    label="Service Charge Rate (%)"
+                    name="serviceChargeRate"
+                    type="number"
+                    min="0"
+                    max="30"
+                    step="0.5"
+                    value={settings.serviceChargeRate}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, serviceChargeRate: e.target.value }))
+                    }
+                    disabled={!canEditSettings || !settings.serviceChargeEnabled}
                   />
                 </div>
 

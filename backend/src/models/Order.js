@@ -54,19 +54,30 @@ const orderSchema = new mongoose.Schema(
     tableId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'RestaurantTable',
-      required: true,
+      default: null,
       index: true,
     },
     tableNumber: {
       type: String,
-      required: true,
+      default: 'Walk-In',
       trim: true,
     },
     tableSessionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'TableSession',
-      required: true,
+      default: null,
       index: true,
+    },
+    orderSource: {
+      type: String,
+      enum: ['qr', 'pos'],
+      default: 'qr',
+      index: true,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     orderNumber: {
       type: String,
@@ -96,9 +107,18 @@ const orderSchema = new mongoose.Schema(
     },
     subtotal: { type: Number, required: true, min: 0 },
     discount: { type: Number, default: 0, min: 0 },
+    discountReason: { type: String, default: '', trim: true, maxlength: 200 },
     taxRate: { type: Number, default: 0, min: 0 },
     tax: { type: Number, default: 0, min: 0 },
+    serviceCharge: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
+    invoiceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Invoice',
+      default: null,
+    },
+    paidAmount: { type: Number, default: 0, min: 0 },
+    refundedAmount: { type: Number, default: 0, min: 0 },
     orderStatus: {
       type: String,
       enum: [
@@ -159,7 +179,18 @@ const orderSchema = new mongoose.Schema(
     servedAt: { type: Date, default: null },
     paymentStatus: {
       type: String,
-      enum: ['unpaid', 'pending', 'partial', 'paid', 'refunded'],
+      enum: [
+        'unpaid',
+        'pending',
+        'partial',
+        'paid',
+        'refunded',
+        'UNPAID',
+        'PARTIALLY_PAID',
+        'PAID',
+        'REFUNDED',
+        'PARTIALLY_REFUNDED',
+      ],
       default: 'unpaid',
       index: true,
     },

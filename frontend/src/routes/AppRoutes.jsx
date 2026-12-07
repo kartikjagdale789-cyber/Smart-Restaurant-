@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '../layouts/AdminLayout';
+import { PosLayout } from '../layouts/PosLayout';
 import { StaffLayout } from '../layouts/StaffLayout';
 import { AvailabilityPage } from '../pages/admin/AvailabilityPage';
 import { CategoriesPage } from '../pages/admin/CategoriesPage';
@@ -19,6 +20,10 @@ import { RegisterPage } from '../pages/auth/RegisterPage';
 import { CustomerMenuPage } from '../pages/customer/CustomerMenuPage';
 import { CustomerOrderTrackingPage } from '../pages/customer/CustomerOrderTrackingPage';
 import { KdsDisplayPage } from '../pages/kds/KdsDisplayPage';
+import { InvoicesPage } from '../pages/pos/InvoicesPage';
+import { PosPage } from '../pages/pos/PosPage';
+import { SalesDashboardPage } from '../pages/pos/SalesDashboardPage';
+import { TransactionsPage } from '../pages/pos/TransactionsPage';
 import { StaffDashboardPage } from '../pages/staff/StaffDashboardPage';
 import { PERMISSIONS } from '../utils/roles';
 import { ProtectedRoute, PublicOnlyRoute } from './ProtectedRoute';
@@ -46,6 +51,19 @@ export function AppRoutes() {
       {/* Dedicated Full-Screen Kitchen Display System (KDS) */}
       <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.OPERATE_KDS} />}>
         <Route path="/kds" element={<KdsDisplayPage />} />
+      </Route>
+
+      {/* Dedicated POS, Billing & Sales Reports */}
+      <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.OPERATE_POS} />}>
+        <Route path="/pos" element={<PosLayout />}>
+          <Route index element={<Navigate to="/pos/terminal" replace />} />
+          <Route path="terminal" element={<PosPage />} />
+          <Route path="invoices" element={<InvoicesPage />} />
+          <Route path="transactions" element={<TransactionsPage />} />
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.VIEW_SALES_REPORTS} />}>
+            <Route path="reports" element={<SalesDashboardPage />} />
+          </Route>
+        </Route>
       </Route>
 
       {/* Dedicated Staff & Waiter Dashboard */}

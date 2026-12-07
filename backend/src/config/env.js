@@ -24,7 +24,15 @@ export const env = {
     pass: process.env.SMTP_PASS || '',
     from: process.env.SMTP_FROM || '',
   },
+  razorpay: {
+    keyId: process.env.RAZORPAY_KEY_ID || '',
+    keySecret: process.env.RAZORPAY_KEY_SECRET || '',
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  },
   get isEmailConfigured() {
     return Boolean(this.smtp.host && this.smtp.port && this.smtp.user && this.smtp.pass);
+  },
+  get isRazorpayConfigured() {
+    return Boolean(this.razorpay.keyId && this.razorpay.keySecret);
   },
 };

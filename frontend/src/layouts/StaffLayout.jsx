@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  CreditCard,
   Flame,
   History,
   LayoutDashboard,
@@ -171,6 +172,15 @@ export function StaffLayout() {
             >
               <ChefHat className="h-4.5 w-4.5 shrink-0" />
               <span>Open Kitchen Display</span>
+            </Link>
+          )}
+          {hasUserPermission(user, PERMISSIONS.OPERATE_POS) && (
+            <Link
+              to="/pos/terminal"
+              className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-sky-300 hover:bg-slate-800"
+            >
+              <CreditCard className="h-4.5 w-4.5 shrink-0" />
+              <span>POS &amp; Billing</span>
             </Link>
           )}
           <Link

@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Armchair,
+  BarChart3,
   BellRing,
   Building2,
   ChefHat,
+  CreditCard,
   FolderTree,
   LayoutDashboard,
   LogOut,
@@ -190,7 +192,8 @@ export function AdminLayout() {
         })}
 
         {(hasUserPermission(user, PERMISSIONS.VIEW_STAFF_ORDERS) ||
-          hasUserPermission(user, PERMISSIONS.OPERATE_KDS)) && (
+          hasUserPermission(user, PERMISSIONS.OPERATE_KDS) ||
+          hasUserPermission(user, PERMISSIONS.OPERATE_POS)) && (
           <div className="mt-4 border-t border-slate-800 pt-4 space-y-1">
             {hasUserPermission(user, PERMISSIONS.VIEW_STAFF_ORDERS) && (
               <Link
@@ -210,6 +213,26 @@ export function AdminLayout() {
               >
                 <ChefHat className="h-4.5 w-4.5 shrink-0" />
                 <span>Kitchen Display (KDS)</span>
+              </Link>
+            )}
+            {hasUserPermission(user, PERMISSIONS.OPERATE_POS) && (
+              <Link
+                to="/pos/terminal"
+                onClick={() => setSidebarOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-sky-300 hover:bg-slate-800"
+              >
+                <CreditCard className="h-4.5 w-4.5 shrink-0" />
+                <span>POS &amp; Billing</span>
+              </Link>
+            )}
+            {hasUserPermission(user, PERMISSIONS.VIEW_SALES_REPORTS) && (
+              <Link
+                to="/pos/reports"
+                onClick={() => setSidebarOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-indigo-300 hover:bg-slate-800"
+              >
+                <BarChart3 className="h-4.5 w-4.5 shrink-0" />
+                <span>Sales Reports</span>
               </Link>
             )}
           </div>
@@ -265,9 +288,9 @@ export function AdminLayout() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="hidden items-center gap-2 sm:flex">
-              <Badge variant="indigo">Phase 3</Badge>
+              <Badge variant="indigo">Phase 4</Badge>
               <span className="text-xs font-medium text-slate-500">
-                Staff, KDS &amp; Real-Time Routing
+                POS, Billing, Payments &amp; Reports
               </span>
             </div>
           </div>

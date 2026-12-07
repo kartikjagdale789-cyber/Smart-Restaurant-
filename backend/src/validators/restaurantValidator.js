@@ -7,6 +7,12 @@ const settingsSchema = z
     timezone: z.string().trim().min(2).max(60).optional(),
     taxEnabled: z.boolean().optional(),
     defaultTaxRate: z.number().min(0).max(50).optional(),
+    cgstRate: z.number().min(0).max(25).optional(),
+    sgstRate: z.number().min(0).max(25).optional(),
+    serviceChargeEnabled: z.boolean().optional(),
+    serviceChargeRate: z.number().min(0).max(30).optional(),
+    roundingMode: z.enum(['two_decimals', 'nearest_integer']).optional(),
+    invoicePrefix: z.string().trim().min(1).max(10).optional(),
     orderNotifications: z.boolean().optional(),
     lowStockAlerts: z.boolean().optional(),
   })

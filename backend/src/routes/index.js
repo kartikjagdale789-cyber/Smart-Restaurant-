@@ -1,12 +1,17 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import authRoutes from './authRoutes.js';
+import billingRoutes from './billingRoutes.js';
 import categoryRoutes from './categoryRoutes.js';
 import customerRoutes from './customerRoutes.js';
 import kitchenRoutes from './kitchenRoutes.js';
 import menuRoutes from './menuRoutes.js';
 import notificationRoutes from './notificationRoutes.js';
 import offerRoutes from './offerRoutes.js';
+import paymentRoutes from './paymentRoutes.js';
+import posRoutes from './posRoutes.js';
+import refundRoutes from './refundRoutes.js';
+import reportRoutes from './reportRoutes.js';
 import restaurantRoutes from './restaurantRoutes.js';
 import roleRoutes from './roleRoutes.js';
 import staffOrderRoutes from './staffOrderRoutes.js';
@@ -25,7 +30,7 @@ router.get('/health', (_req, res) => {
     message: 'RestaurantOS API is running',
     data: {
       service: 'restaurantos-backend',
-      phase: 3,
+      phase: 4,
       database: dbStatus,
       timestamp: new Date().toISOString(),
     },
@@ -45,5 +50,10 @@ router.use('/uploads', uploadRoutes);
 router.use('/staff/orders', staffOrderRoutes);
 router.use('/kitchen', kitchenRoutes);
 router.use('/notifications', notificationRoutes);
+router.use('/pos', posRoutes);
+router.use('/billing', billingRoutes);
+router.use('/payments', paymentRoutes);
+router.use('/refunds', refundRoutes);
+router.use('/reports', reportRoutes);
 
 export default router;

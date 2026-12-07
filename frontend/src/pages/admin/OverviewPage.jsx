@@ -321,15 +321,28 @@ export function OverviewPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">Daily POS Revenue</span>
-                <Badge variant="slate">Placeholder · Phase 4</Badge>
+                <span className="text-xs font-semibold text-slate-800">POS, Billing &amp; Reports</span>
+                <Badge variant="emerald">Active · Phase 4</Badge>
               </div>
-              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-                <Clock className="h-3.5 w-3.5" />
-                GST billing, UPI &amp; Razorpay revenue totals.
+              <p className="mt-1.5 text-xs text-slate-600">
+                POS terminal, GST invoices, Cash/UPI/Razorpay, refunds &amp; sales reports.
               </p>
+              <div className="mt-2.5 flex gap-2">
+                {hasUserPermission(user, PERMISSIONS.OPERATE_POS) && (
+                  <Link to="/pos/terminal">
+                    <Button size="sm" variant="secondary">
+                      Open POS
+                    </Button>
+                  </Link>
+                )}
+                {hasUserPermission(user, PERMISSIONS.VIEW_SALES_REPORTS) && (
+                  <Link to="/pos/reports">
+                    <Button size="sm">Sales Reports</Button>
+                  </Link>
+                )}
+              </div>
             </div>
           </CardBody>
         </Card>

@@ -48,6 +48,10 @@ export const PERMISSIONS = {
   OPERATE_KDS: 'operate_kds',
   MANAGE_PRIORITY: 'manage_priority',
   VIEW_NOTIFICATIONS: 'view_notifications',
+  OPERATE_POS: 'operate_pos',
+  APPLY_DISCOUNT: 'apply_discount',
+  PROCESS_REFUND: 'process_refund',
+  VIEW_SALES_REPORTS: 'view_sales_reports',
 };
 
 export const PERMISSION_LABELS = {
@@ -70,7 +74,10 @@ export const PERMISSION_LABELS = {
   operate_kds: 'Kitchen Display System (KDS)',
   manage_priority: 'Update Kitchen Order Priority',
   view_notifications: 'View Real-Time Notifications',
-  operate_pos: 'POS & Billing (Phase 4)',
+  operate_pos: 'POS, Billing & Payments',
+  apply_discount: 'Apply POS Discounts',
+  process_refund: 'Approve & Process Refunds',
+  view_sales_reports: 'View Sales & Billing Reports',
   manage_inventory: 'Inventory & Recipes (Phase 5)',
   view_analytics: 'Analytics & Reports (Phase 6)',
 };
