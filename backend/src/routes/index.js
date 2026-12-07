@@ -3,10 +3,13 @@ import mongoose from 'mongoose';
 import authRoutes from './authRoutes.js';
 import categoryRoutes from './categoryRoutes.js';
 import customerRoutes from './customerRoutes.js';
+import kitchenRoutes from './kitchenRoutes.js';
 import menuRoutes from './menuRoutes.js';
+import notificationRoutes from './notificationRoutes.js';
 import offerRoutes from './offerRoutes.js';
 import restaurantRoutes from './restaurantRoutes.js';
 import roleRoutes from './roleRoutes.js';
+import staffOrderRoutes from './staffOrderRoutes.js';
 import tableRoutes from './tableRoutes.js';
 import uploadRoutes from './uploadRoutes.js';
 import userRoutes from './userRoutes.js';
@@ -22,7 +25,7 @@ router.get('/health', (_req, res) => {
     message: 'RestaurantOS API is running',
     data: {
       service: 'restaurantos-backend',
-      phase: 2,
+      phase: 3,
       database: dbStatus,
       timestamp: new Date().toISOString(),
     },
@@ -39,5 +42,8 @@ router.use('/offers', offerRoutes);
 router.use('/tables', tableRoutes);
 router.use('/customer', customerRoutes);
 router.use('/uploads', uploadRoutes);
+router.use('/staff/orders', staffOrderRoutes);
+router.use('/kitchen', kitchenRoutes);
+router.use('/notifications', notificationRoutes);
 
 export default router;

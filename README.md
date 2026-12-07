@@ -1,6 +1,6 @@
-# RestaurantOS — Phase 1 & Phase 2
+# RestaurantOS — Phase 1, Phase 2 & Phase 3
 
-RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Application built with the MERN stack (**MongoDB, Express.js, React.js, Node.js**) and **Tailwind CSS**.
+RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Application built with the MERN stack (**MongoDB, Express.js, React.js, Node.js, Socket.IO**) and **Tailwind CSS**.
 
 ### Implemented Phases
 
@@ -10,10 +10,14 @@ RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Applicati
   - 7-Role Hierarchical RBAC & Multi-tenant `restaurantId` isolation
   - Restaurant Profile, Settings, Staff User Management, and Roles & Permissions Matrix
 - **Phase 2 (Menu, Tables, QR & Customer Ordering)**:
-  - **Menu Management**: Categories, Food Items (portions, customization groups, veg/non-veg/vegan, spice levels, ingredients, allergens, kitchen station assignment), Deals & Offers (percentage, fixed, combo), and Availability Management (instant toggle + optional time schedule)
-  - **Image Uploads**: Local multer image upload endpoint (`/api/uploads/image`) with instant UI preview + URL support
-  - **Table & QR System**: Visual floor cards, waiter assignment, table statuses, auto-generated cryptographic QR tokens (hashed + encrypted in DB), PNG download, branded printable QR sheets, and instant QR revocation/regeneration
-  - **Mobile-First Customer QR Ordering**: Separate customer layout (`/menu/:restaurantSlug/table/:qrToken`), category navigation, search & diet filters, allergen warnings, customization modal, persistent table-scoped cart, server-authoritative checkout pricing, and Order Confirmation & Tracking (`/menu/:restaurantSlug/table/:qrToken/order/:orderId`) with initial status **Pending Staff Approval**
+  - **Menu Management**: Categories, Food Items (portions, customization groups, veg/non-veg/vegan, spice levels, ingredients, allergens, kitchen station assignment), Deals & Offers, and Availability Management
+  - **Table & QR System**: Visual floor cards, cryptographic QR tokens (hashed + encrypted in DB), PNG download, branded printable QR sheets, and instant QR revocation/regeneration
+  - **Mobile-First Customer QR Ordering**: Separate customer layout (`/menu/:restaurantSlug/table/:qrToken`), customization modal, persistent table-scoped cart, and server-authoritative checkout
+- **Phase 3 (Staff Dashboard, KDS, Station Routing & Real-Time Socket.IO)**:
+  - **Staff & Waiter Dashboard** (`/staff/*`): Overview KPIs, New/Active/Preparing/Ready/Served/History queues, Accept/Reject (mandatory reason), atomic one-click **SEND TO KITCHEN**, priority management, and Mark Served
+  - **Kitchen Station Management** (`/admin/kitchen-stations`): 6 auto-seeded default stations (`Indian Kitchen`, `Chinese Kitchen`, `Pizza Station`, `Beverage Counter`, `Dessert Counter`, `Main Kitchen`), staff-to-station assignment, fallback station warnings, and live station ticket counts
+  - **Kitchen Display System (KDS)** (`/kds`): Full-screen dark high-contrast touch display with live clock, server-timestamped elapsed timers, priority indicators, delay alerts, sound toggle, and station-locked access for Kitchen Staff
+  - **Real-Time Socket.IO Sync & Notifications**: Authenticated restaurant/station/session rooms, live customer tracking updates, reconnection resync, and persistent notification center
 
 ---
 

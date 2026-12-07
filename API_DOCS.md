@@ -208,3 +208,53 @@ Returns all 7 roles, descriptions, ranks, permission matrix, and assignable role
 - `POST /api/customer/orders` — Requires valid `qrToken` + `x-table-session` header. Blocks unavailable items, ignores client-supplied prices, supports `idempotencyKey`, and creates `Order` with `orderStatus: "pending_verification"` and `paymentStatus: "unpaid"`
 - `GET /api/customer/orders` — Lists orders belonging strictly to the caller's `x-table-session`
 - `GET /api/customer/orders/:orderId` — Returns order details only if `order.tableSessionId` matches the caller's `x-table-session` (`403` otherwise)
+
+---
+
+## 9. Staff Order Management Endpoints (Protected — `view_staff_orders` / `verify_orders`)
+
+- `GET /api/staff/orders` — Lists restaurant orders with `status` (`new`, `accepted`, `active`, `preparing`, `ready`, `served`, `history`), `search`, pagination, and live KPI `summary` (`newOrders`, `pendingVerification`, `preparing`, `readyToServe`, `activeTables`)
+- `GET /api/staff/orders/:id` — Returns single order with populated `acceptedBy` and `kitchenTicketIds`
+- `PATCH /api/staff/orders/:id/accept` — Verifies a `pending_verification` order (`verify_orders`)
+- `PATCH /api/staff/orders/:id/reject` — Rejects an order with required `{ reason }` (`verify_orders`)
+- `POST /api/staff/orders/:id/send-to-kitchen` — Atomically & idempotently groups items by `KitchenStation`, creates `KitchenTicket` per station, routes unmatched dishes to default fallback station with warning, and notifies KDS via Socket.IO (`verify_orders`)
+- `PATCH /api/staff/orders/:id/served` — Marks a `ready` order as `served` while preserving separate `paymentStatus` (`verify_orders`)
+- `PATCH /api/staff/orders/:id/priority` — Updates priority (`Normal` | `High` | `Urgent`) across order and active kitchen tickets (`manage_priority`)
+
+---
+
+## 10. Kitchen Stations & KDS Ticket Endpoints (Protected)
+
+### Stations
+- `GET /api/kitchen/stations` — Lists active/all stations (auto-seeds 6 default stations on first access; `kitchen_staff` sees only assigned stations) + `unassignedDishes` warnings (`operate_kds`)
+- `POST /api/kitchen/stations` — Create station (`manage_stations`)
+- `PUT /api/kitchen/stations/:id` — Update station, default flag, prep time, and `assignedEmployees` (`manage_stations`)
+- `DELETE /api/kitchen/stations/:id` — Delete station (blocked if default or active tickets exist) (`manage_stations`)
+
+### Tickets
+- `GET /api/kitchen/tickets` — Lists tickets (`stationId`, `status`: `ACTIVE` | `NEW` | `ACCEPTED` | `PREPARING` | `READY` | `DELAYED` | `ALL`), triggers server-side delay detection, and strictly restricts `kitchen_staff` to assigned stations (`operate_kds`)
+- `GET /api/kitchen/tickets/:id` — Ticket detail (`operate_kds`, station-isolated)
+- `PATCH /api/kitchen/tickets/:id/accept` — `NEW` → `ACCEPTED` (`operate_kds`)
+- `PATCH /api/kitchen/tickets/:id/start` — `NEW`/`ACCEPTED` → `PREPARING`, sets server `startedAt`, syncs parent order to `preparing` (`operate_kds`)
+- `PATCH /api/kitchen/tickets/:id/ready` — `ACCEPTED`/`PREPARING` → `READY`, sets `readyAt`, and promotes parent order to `ready` only when all non-cancelled station tickets are `READY` (`operate_kds`)
+- `PATCH /api/kitchen/tickets/:id/cancel` — Cancels ticket and re-evaluates parent order status (`manage_stations`)
+- `PATCH /api/kitchen/tickets/:id/priority` — Updates ticket priority (`manage_priority`)
+
+---
+
+## 11. Notifications Endpoints (Protected — `view_notifications`)
+
+- `GET /api/notifications` — Returns notifications scoped to the caller's restaurant, role, and assigned kitchen stations, plus `unreadCount`
+- `PATCH /api/notifications/:id/read` — Marks notification read for caller
+- `PATCH /api/notifications/read-all` — Marks all visible notifications read for caller
+
+---
+
+## 12. Real-Time Socket.IO Events
+
+Handshake authentication requires either `auth: { token: "<JWT>" }` (staff/kitchen) or `auth: { tableSessionToken: "<token>" }` (customer). Rooms are assigned strictly server-side:
+
+- **Customer Room** (`restaurant:{id}:session:{sessionId}`): `order:placed`, `order:accepted`, `order:rejected`, `order:preparing`, `order:ready`, `order:served`
+- **Staff Room** (`restaurant:{id}:staff`): `staff:new-order`, `staff:order-accepted`, `staff:order-rejected`, `staff:order-sent-to-kitchen`, `staff:order-preparing`, `staff:order-ready`, `staff:order-served`, `staff:order-delayed`
+- **Kitchen Station Rooms** (`restaurant:{id}:station:{stationId}` & `restaurant:{id}:kds`): `kitchen:new-ticket`, `kitchen:ticket-accepted`, `kitchen:ticket-started`, `kitchen:ticket-ready`, `kitchen:ticket-cancelled`, `kitchen:ticket-priority`, `kitchen:ticket-delayed`
+- **Notifications**: `notification:new`

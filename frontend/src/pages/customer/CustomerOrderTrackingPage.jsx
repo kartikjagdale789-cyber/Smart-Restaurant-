@@ -7,36 +7,55 @@ import {
   Clock,
   RefreshCw,
   Utensils,
+  Wifi,
+  WifiOff,
+  XCircle,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { PageLoader } from '../../components/ui/Spinner';
-import { customerService } from '../../services/customerService';
+import { useToast } from '../../hooks/useToast';
+import { customerService, getStoredTableSession } from '../../services/customerService';
+import { createCustomerSocket, playAlertChime } from '../../services/socketClient';
 import { extractApiError, formatCurrency, formatDateTime } from '../../utils/formatters';
 
 const STATUS_STEPS = [
   { key: 'pending_verification', label: 'Pending Staff Approval' },
-  { key: 'accepted', label: 'Sent to Kitchen' },
-  { key: 'preparing', label: 'Preparing' },
+  { key: 'accepted', label: 'Accepted by Staff' },
+  { key: 'preparing', label: 'Preparing in Kitchen' },
   { key: 'ready', label: 'Ready to Serve' },
+  { key: 'served', label: 'Served' },
 ];
 
 const STATUS_LABELS = {
   pending_verification: 'Pending Staff Approval',
   accepted: 'Accepted by Staff',
+  sent_to_kitchen: 'Sent to Kitchen',
   preparing: 'Preparing in Kitchen',
   ready: 'Ready to Serve',
   served: 'Served',
-  rejected: 'Rejected',
+  rejected: 'Rejected by Staff',
   cancelled: 'Cancelled',
+};
+
+const STEP_INDEX_MAP = {
+  pending_verification: 0,
+  accepted: 1,
+  sent_to_kitchen: 1,
+  preparing: 2,
+  ready: 3,
+  served: 4,
 };
 
 export function CustomerOrderTrackingPage() {
   const { restaurantSlug, qrToken, orderId } = useParams();
+  const toast = useToast();
+
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [socketConnected, setSocketConnected] = useState(false);
 
   const loadOrder = useCallback(
     async (isRefresh = false) => {
@@ -60,6 +79,72 @@ export function CustomerOrderTrackingPage() {
     loadOrder(false);
   }, [loadOrder]);
 
+  // Real-time Socket.IO tracking scoped strictly to this TableSession
+  useEffect(() => {
+    const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
+    if (!sessionToken) return;
+
+    const socket = createCustomerSocket(sessionToken);
+
+    const onConnect = () => {
+      setSocketConnected(true);
+      loadOrder(true);
+    };
+    const onDisconnect = () => setSocketConnected(false);
+
+    const handleOrderUpdate = (eventName) => (payload) => {
+      if (!payload || payload.orderId !== orderId) return;
+      if (payload.order) {
+        setOrder((prev) => ({
+          ...(prev || {}),
+          ...payload.order,
+          restaurantId: prev?.restaurantId || payload.order.restaurantId,
+        }));
+      } else {
+        loadOrder(true);
+      }
+
+      if (eventName === 'order:ready') {
+        playAlertChime('urgent');
+        toast.success('Your order is ready and will be served shortly!', 'Order Ready');
+      } else if (eventName === 'order:accepted') {
+        toast.info('Restaurant staff accepted your order.', 'Order Accepted');
+      } else if (eventName === 'order:preparing') {
+        toast.info('The kitchen has started preparing your food!', 'Cooking Started');
+      } else if (eventName === 'order:served') {
+        toast.success('Enjoy your meal!', 'Order Served');
+      } else if (eventName === 'order:rejected') {
+        toast.error(payload.rejectionReason || 'Your order was declined by staff.', 'Order Rejected');
+      }
+    };
+
+    const events = [
+      'order:placed',
+      'order:accepted',
+      'order:rejected',
+      'order:preparing',
+      'order:ready',
+      'order:served',
+    ];
+
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    const handlers = {};
+    for (const ev of events) {
+      handlers[ev] = handleOrderUpdate(ev);
+      socket.on(ev, handlers[ev]);
+    }
+
+    return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      for (const ev of events) {
+        socket.off(ev, handlers[ev]);
+      }
+      socket.disconnect();
+    };
+  }, [restaurantSlug, qrToken, orderId, loadOrder, toast]);
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-stone-50">
@@ -82,12 +167,21 @@ export function CustomerOrderTrackingPage() {
   }
 
   const currency = order.restaurantId?.currency || 'INR';
-  const currentStepIndex = STATUS_STEPS.findIndex((s) => s.key === order.orderStatus);
+  const currentStepIndex = STEP_INDEX_MAP[order.orderStatus] ?? -1;
+  const isRejectedOrCancelled = ['rejected', 'cancelled'].includes(order.orderStatus);
+
+  const statusBadgeVariant = isRejectedOrCancelled
+    ? 'rose'
+    : order.orderStatus === 'ready' || order.orderStatus === 'served'
+    ? 'emerald'
+    : order.orderStatus === 'pending_verification'
+    ? 'amber'
+    : 'indigo';
 
   return (
     <div className="min-h-screen bg-stone-50 px-4 py-6">
       <div className="mx-auto max-w-xl space-y-5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to={`/menu/${restaurantSlug}/table/${qrToken}`}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 hover:text-indigo-600"
@@ -95,15 +189,25 @@ export function CustomerOrderTrackingPage() {
             <ArrowLeft className="h-4 w-4" />
             Back to Menu
           </Link>
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={refreshing}
-            onClick={() => loadOrder(true)}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh Status
-          </Button>
+          <div className="flex items-center gap-2">
+            <Badge variant={socketConnected ? 'emerald' : 'amber'}>
+              {socketConnected ? (
+                <Wifi className="h-3 w-3" />
+              ) : (
+                <WifiOff className="h-3 w-3" />
+              )}
+              {socketConnected ? 'Live Updates' : 'Connecting...'}
+            </Badge>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={refreshing}
+              onClick={() => loadOrder(true)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+          </div>
         </div>
 
         {/* Status Card */}
@@ -120,52 +224,86 @@ export function CustomerOrderTrackingPage() {
                 Table {order.tableNumber} · Placed {formatDateTime(order.createdAt)}
               </p>
             </div>
-            <Badge variant={order.orderStatus === 'pending_verification' ? 'amber' : 'emerald'}>
+            <Badge variant={statusBadgeVariant}>
               {STATUS_LABELS[order.orderStatus] || order.orderStatus}
             </Badge>
           </div>
 
-          <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900">
-            <div className="flex items-start gap-2.5">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <div>
-                <p className="font-semibold">
-                  {STATUS_LABELS[order.orderStatus] || order.orderStatus}
-                </p>
-                <p className="mt-0.5 leading-relaxed">
-                  Your order has been received and is awaiting staff verification before kitchen
-                  preparation begins. Live Socket.IO updates will connect in Phase 3.
-                </p>
+          {isRejectedOrCancelled ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900">
+              <div className="flex items-start gap-2.5">
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <div>
+                  <p className="font-semibold">
+                    {STATUS_LABELS[order.orderStatus] || 'Order Closed'}
+                  </p>
+                  <p className="mt-0.5 leading-relaxed">
+                    {order.rejectionReason ||
+                      'This order was cancelled. Please contact your waiter for assistance.'}
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-
-          {/* Tracking Steps */}
-          <div className="space-y-2.5 pt-1">
-            {STATUS_STEPS.map((step, idx) => {
-              const reached = currentStepIndex >= idx || order.orderStatus === 'served';
-              return (
-                <div key={step.key} className="flex items-center gap-3">
-                  <div
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                      reached
-                        ? 'bg-indigo-600 text-white'
-                        : 'border border-slate-300 bg-white text-slate-400'
-                    }`}
-                  >
-                    {reached ? <CheckCircle2 className="h-3.5 w-3.5" /> : idx + 1}
+          ) : (
+            <>
+              <div
+                className={`rounded-xl border p-3.5 text-xs ${
+                  order.orderStatus === 'ready' || order.orderStatus === 'served'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-200 bg-amber-50/80 text-amber-900'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="font-semibold">
+                      {STATUS_LABELS[order.orderStatus] || order.orderStatus}
+                    </p>
+                    <p className="mt-0.5 leading-relaxed">
+                      {order.orderStatus === 'pending_verification' &&
+                        'Your order is awaiting staff verification before kitchen preparation begins.'}
+                      {(order.orderStatus === 'accepted' ||
+                        order.orderStatus === 'sent_to_kitchen') &&
+                        'Staff verified your order and routed it to our kitchen stations.'}
+                      {order.orderStatus === 'preparing' &&
+                        'Our chefs are actively preparing your dishes. Status updates live automatically.'}
+                      {order.orderStatus === 'ready' &&
+                        'Your order is ready! A waiter will bring it to your table shortly.'}
+                      {order.orderStatus === 'served' &&
+                        'Your order has been served. Enjoy your meal!'}
+                    </p>
                   </div>
-                  <span
-                    className={`text-sm ${
-                      reached ? 'font-semibold text-slate-900' : 'text-slate-400'
-                    }`}
-                  >
-                    {step.label}
-                  </span>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+
+              {/* Live Tracking Steps */}
+              <div className="space-y-2.5 pt-1">
+                {STATUS_STEPS.map((step, idx) => {
+                  const reached = currentStepIndex >= idx;
+                  return (
+                    <div key={step.key} className="flex items-center gap-3">
+                      <div
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          reached
+                            ? 'bg-indigo-600 text-white'
+                            : 'border border-slate-300 bg-white text-slate-400'
+                        }`}
+                      >
+                        {reached ? <CheckCircle2 className="h-3.5 w-3.5" /> : idx + 1}
+                      </div>
+                      <span
+                        className={`text-sm ${
+                          reached ? 'font-semibold text-slate-900' : 'text-slate-400'
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Ordered Items Card */}
@@ -179,9 +317,22 @@ export function CustomerOrderTrackingPage() {
             {order.items.map((item) => (
               <div key={item._id} className="flex items-start justify-between gap-3 py-3 first:pt-0">
                 <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {item.quantity}x {item.name}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {item.quantity}x {item.name}
+                    </p>
+                    <Badge
+                      variant={
+                        item.prepStatus === 'ready' || item.prepStatus === 'served'
+                          ? 'emerald'
+                          : item.prepStatus === 'preparing'
+                          ? 'indigo'
+                          : 'slate'
+                      }
+                    >
+                      {item.prepStatus}
+                    </Badge>
+                  </div>
                   <p className="text-xs text-slate-500">
                     {item.portionName}
                     {item.spiceLevel ? ` · ${item.spiceLevel}` : ''}

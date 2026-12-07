@@ -46,11 +46,27 @@ export const customerService = {
     return data.data;
   },
 
-  async placeOrder({ restaurantSlug, qrToken, items, offerId, specialInstructions, idempotencyKey }) {
+  async placeOrder({
+    restaurantSlug,
+    qrToken,
+    items,
+    offerId,
+    customerName,
+    specialInstructions,
+    idempotencyKey,
+  }) {
     const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
     const { data } = await customerApi.post(
       '/customer/orders',
-      { restaurantSlug, qrToken, items, offerId, specialInstructions, idempotencyKey },
+      {
+        restaurantSlug,
+        qrToken,
+        items,
+        offerId,
+        customerName,
+        specialInstructions,
+        idempotencyKey,
+      },
       { headers: sessionToken ? { 'x-table-session': sessionToken } : {} }
     );
     return data.data.order;

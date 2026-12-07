@@ -7,6 +7,8 @@ import { Order } from '../models/Order.js';
 import { Restaurant } from '../models/Restaurant.js';
 import { RestaurantTable } from '../models/RestaurantTable.js';
 import { TableSession } from '../models/TableSession.js';
+import { emitCustomerOrderEvent, emitStaffEvent } from '../sockets/realtimeEvents.js';
+import { createNotification } from './notificationService.js';
 import { AppError } from '../utils/AppError.js';
 import { generateSecureToken, hashToken } from '../utils/cryptoTokens.js';
 
@@ -328,6 +330,7 @@ async function evaluateCartPricing(restaurant, cartItems = [], requestedOfferId 
       baseUnitPrice: roundCurrency(baseUnitPrice),
       customizations: validatedCustomizations,
       spiceLevel: cartEntry.spiceLevel || dbItem.spiceLevel || '',
+      preparationTime: dbItem.preparationTime || 15,
       specialInstructions: cartEntry.specialInstructions || '',
       quantity,
       unitPrice,
@@ -480,13 +483,13 @@ export async function placeCustomerOrder(payload, incomingSessionToken = '') {
     throw new AppError('Order must contain at least one valid item.', 400);
   }
 
-  const order = await Order.create({
+  const orderPayload = {
     restaurantId: restaurant._id,
     tableId: table._id,
     tableNumber: table.tableNumber,
     tableSessionId: session._id,
     orderNumber: generateOrderNumber(),
-    idempotencyKey: payload.idempotencyKey || undefined,
+    customerName: payload.customerName || '',
     items: pricing.validatedItems,
     appliedOffers: pricing.appliedOffers,
     subtotal: pricing.subtotal,
@@ -495,15 +498,34 @@ export async function placeCustomerOrder(payload, incomingSessionToken = '') {
     tax: pricing.tax,
     totalAmount: pricing.totalAmount,
     orderStatus: 'pending_verification',
+    staffApprovalStatus: 'pending',
+    kitchenStatus: 'not_sent',
     paymentStatus: 'unpaid',
     specialInstructions: payload.specialInstructions || '',
-  });
+  };
+  if (payload.idempotencyKey) {
+    orderPayload.idempotencyKey = payload.idempotencyKey;
+  }
+
+  const order = await Order.create(orderPayload);
 
   // Atomically mark table as occupied if it was available or reserved
   await RestaurantTable.findOneAndUpdate(
     { _id: table._id, status: { $in: ['available', 'reserved'] } },
     { $set: { status: 'occupied' } }
   );
+
+  await createNotification({
+    restaurantId: restaurant._id,
+    recipientRole: 'staff',
+    type: 'new_qr_order',
+    title: `New Order ${order.orderNumber} (Table ${order.tableNumber})`,
+    message: `${order.items.length} item(s) awaiting staff verification.`,
+    relatedOrderId: order._id,
+  });
+
+  emitStaffEvent(restaurant._id, 'staff:new-order', { order });
+  emitCustomerOrderEvent(order, 'order:placed');
 
   return order;
 }

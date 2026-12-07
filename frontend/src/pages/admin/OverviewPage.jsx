@@ -297,15 +297,28 @@ export function OverviewPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">Live Orders &amp; KDS</span>
-                <Badge variant="slate">Placeholder · Phase 3</Badge>
+                <span className="text-xs font-semibold text-slate-800">Live Orders &amp; KDS</span>
+                <Badge variant="emerald">Active · Phase 3</Badge>
               </div>
-              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-                <Clock className="h-3.5 w-3.5" />
-                Staff order verification, kitchen stations &amp; real-time queue metrics.
+              <p className="mt-1.5 text-xs text-slate-600">
+                Staff order verification, station routing, KDS &amp; Socket.IO sync are live.
               </p>
+              <div className="mt-2.5 flex gap-2">
+                {hasUserPermission(user, PERMISSIONS.VIEW_STAFF_ORDERS) && (
+                  <Link to="/staff/overview">
+                    <Button size="sm" variant="secondary">
+                      Staff Desk
+                    </Button>
+                  </Link>
+                )}
+                {hasUserPermission(user, PERMISSIONS.OPERATE_KDS) && (
+                  <Link to="/kds">
+                    <Button size="sm">Open KDS</Button>
+                  </Link>
+                )}
+              </div>
             </div>
 
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4">

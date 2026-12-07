@@ -2,6 +2,7 @@ import { ROLES } from '../config/roles.js';
 import { Restaurant } from '../models/Restaurant.js';
 import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
+import { ensureDefaultStations } from './kitchenStationService.js';
 
 function assertRestaurantAccess(actor, restaurant) {
   if (actor.role === ROLES.SUPER_ADMIN) return;
@@ -51,6 +52,8 @@ export async function createRestaurant(actor, payload) {
   if (!ownerUser.restaurantId) {
     await User.findByIdAndUpdate(ownerUser._id, { restaurantId: restaurant._id });
   }
+
+  await ensureDefaultStations(restaurant._id);
 
   return restaurant;
 }

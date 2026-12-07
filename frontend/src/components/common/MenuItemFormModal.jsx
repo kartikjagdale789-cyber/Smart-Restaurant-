@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { kitchenService } from '../../services/kitchenService';
 import { menuService } from '../../services/menuService';
 import { extractApiError, extractFieldErrors } from '../../utils/formatters';
 import {
@@ -48,6 +49,22 @@ export function MenuItemFormModal({
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [stationOptions, setStationOptions] = useState(KITCHEN_STATION_OPTIONS);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    kitchenService
+      .listStations({ isActive: 'true' })
+      .then((res) => {
+        const names = (res.stations || []).map((s) => s.name);
+        if (names.length > 0) {
+          setStationOptions([...new Set([...names, ...KITCHEN_STATION_OPTIONS])]);
+        }
+      })
+      .catch(() => {
+        // Fallback silently to default station constants
+      });
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -391,7 +408,7 @@ export function MenuItemFormModal({
             name="kitchenStationId"
             value={form.kitchenStationId}
             onChange={(e) => setForm((p) => ({ ...p, kitchenStationId: e.target.value }))}
-            options={KITCHEN_STATION_OPTIONS.map((s) => ({ value: s, label: s }))}
+            options={stationOptions.map((s) => ({ value: s, label: s }))}
           />
         </div>
 

@@ -29,6 +29,7 @@ const orderItemSnapshotSchema = new mongoose.Schema(
     baseUnitPrice: { type: Number, required: true, min: 0 },
     customizations: { type: [orderItemCustomizationSchema], default: [] },
     spiceLevel: { type: String, default: '' },
+    preparationTime: { type: Number, default: 15, min: 1 },
     specialInstructions: { type: String, default: '', maxlength: 300 },
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 },
@@ -75,7 +76,6 @@ const orderSchema = new mongoose.Schema(
     },
     idempotencyKey: {
       type: String,
-      default: null,
     },
     items: {
       type: [orderItemSnapshotSchema],
@@ -104,6 +104,7 @@ const orderSchema = new mongoose.Schema(
       enum: [
         'pending_verification',
         'accepted',
+        'sent_to_kitchen',
         'preparing',
         'ready',
         'served',
@@ -114,6 +115,48 @@ const orderSchema = new mongoose.Schema(
       default: 'pending_verification',
       index: true,
     },
+    staffApprovalStatus: {
+      type: String,
+      enum: ['pending', 'accepted', 'rejected'],
+      default: 'pending',
+      index: true,
+    },
+    kitchenStatus: {
+      type: String,
+      enum: ['not_sent', 'queued', 'preparing', 'ready', 'cancelled'],
+      default: 'not_sent',
+      index: true,
+    },
+    priority: {
+      type: String,
+      enum: ['Normal', 'High', 'Urgent'],
+      default: 'Normal',
+    },
+    customerName: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 100,
+    },
+    rejectionReason: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 300,
+    },
+    acceptedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    acceptedAt: { type: Date, default: null },
+    sentToKitchenAt: { type: Date, default: null },
+    kitchenTicketIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'KitchenTicket' }],
+      default: [],
+    },
+    readyAt: { type: Date, default: null },
+    servedAt: { type: Date, default: null },
     paymentStatus: {
       type: String,
       enum: ['unpaid', 'pending', 'partial', 'paid', 'refunded'],
@@ -140,7 +183,10 @@ const orderSchema = new mongoose.Schema(
 
 orderSchema.index(
   { tableSessionId: 1, idempotencyKey: 1 },
-  { unique: true, sparse: true }
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  }
 );
 orderSchema.index({ restaurantId: 1, orderStatus: 1, createdAt: -1 });
 

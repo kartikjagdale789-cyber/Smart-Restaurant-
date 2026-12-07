@@ -27,6 +27,7 @@ export const createCustomerOrderSchema = z.object({
   qrToken: z.string().trim().min(10),
   items: z.array(cartItemInputSchema).min(1, 'Cart cannot be empty'),
   offerId: z.string().trim().nullable().optional(),
+  customerName: z.string().trim().max(100).optional().default(''),
   specialInstructions: z.string().trim().max(500).optional().default(''),
   idempotencyKey: z.string().trim().max(100).optional(),
 });

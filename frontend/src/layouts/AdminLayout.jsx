@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Armchair,
+  BellRing,
   Building2,
+  ChefHat,
   FolderTree,
   LayoutDashboard,
   LogOut,
@@ -15,9 +17,12 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { NotificationCenter } from '../components/common/NotificationCenter';
 import { Badge } from '../components/ui/Badge';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import { getStoredToken } from '../services/api';
+import { createStaffSocket } from '../services/socketClient';
 import { getInitials } from '../utils/formatters';
 import {
   PERMISSIONS,
@@ -28,9 +33,18 @@ import {
 
 export function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [socket, setSocket] = useState(null);
   const { user, restaurant, logout } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) return;
+    const s = createStaffSocket(token);
+    setSocket(s);
+    return () => s.disconnect();
+  }, []);
 
   const navItems = [
     {
@@ -74,6 +88,12 @@ export function AdminLayout() {
       to: '/admin/tables',
       icon: Armchair,
       visible: hasUserPermission(user, PERMISSIONS.MANAGE_TABLES),
+    },
+    {
+      label: 'Kitchen Stations',
+      to: '/admin/kitchen-stations',
+      icon: ChefHat,
+      visible: hasUserPermission(user, PERMISSIONS.MANAGE_STATIONS),
     },
     {
       label: 'Restaurant Profile',
@@ -168,6 +188,32 @@ export function AdminLayout() {
             </NavLink>
           );
         })}
+
+        {(hasUserPermission(user, PERMISSIONS.VIEW_STAFF_ORDERS) ||
+          hasUserPermission(user, PERMISSIONS.OPERATE_KDS)) && (
+          <div className="mt-4 border-t border-slate-800 pt-4 space-y-1">
+            {hasUserPermission(user, PERMISSIONS.VIEW_STAFF_ORDERS) && (
+              <Link
+                to="/staff/overview"
+                onClick={() => setSidebarOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-emerald-300 hover:bg-slate-800"
+              >
+                <BellRing className="h-4.5 w-4.5 shrink-0" />
+                <span>Staff Dashboard</span>
+              </Link>
+            )}
+            {hasUserPermission(user, PERMISSIONS.OPERATE_KDS) && (
+              <Link
+                to="/kds"
+                onClick={() => setSidebarOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-amber-300 hover:bg-slate-800"
+              >
+                <ChefHat className="h-4.5 w-4.5 shrink-0" />
+                <span>Kitchen Display (KDS)</span>
+              </Link>
+            )}
+          </div>
+        )}
       </nav>
 
       {/* Sidebar Footer Logout */}
@@ -219,14 +265,17 @@ export function AdminLayout() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="hidden items-center gap-2 sm:flex">
-              <Badge variant="indigo">Phase 2</Badge>
+              <Badge variant="indigo">Phase 3</Badge>
               <span className="text-xs font-medium text-slate-500">
-                Menu, Tables, QR &amp; Ordering
+                Staff, KDS &amp; Real-Time Routing
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
+            {hasUserPermission(user, PERMISSIONS.VIEW_NOTIFICATIONS) && (
+              <NotificationCenter socket={socket} />
+            )}
             <div className="hidden text-right sm:block">
               <p className="text-sm font-semibold text-slate-900">{user?.fullName}</p>
               <div className="flex items-center justify-end gap-1.5">

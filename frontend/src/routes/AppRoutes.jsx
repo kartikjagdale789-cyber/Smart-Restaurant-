@@ -1,8 +1,10 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '../layouts/AdminLayout';
+import { StaffLayout } from '../layouts/StaffLayout';
 import { AvailabilityPage } from '../pages/admin/AvailabilityPage';
 import { CategoriesPage } from '../pages/admin/CategoriesPage';
 import { FoodItemsPage } from '../pages/admin/FoodItemsPage';
+import { KitchenStationsPage } from '../pages/admin/KitchenStationsPage';
 import { MenuOverviewPage } from '../pages/admin/MenuOverviewPage';
 import { OffersPage } from '../pages/admin/OffersPage';
 import { OverviewPage } from '../pages/admin/OverviewPage';
@@ -16,13 +18,15 @@ import { LoginPage } from '../pages/auth/LoginPage';
 import { RegisterPage } from '../pages/auth/RegisterPage';
 import { CustomerMenuPage } from '../pages/customer/CustomerMenuPage';
 import { CustomerOrderTrackingPage } from '../pages/customer/CustomerOrderTrackingPage';
+import { KdsDisplayPage } from '../pages/kds/KdsDisplayPage';
+import { StaffDashboardPage } from '../pages/staff/StaffDashboardPage';
 import { PERMISSIONS } from '../utils/roles';
 import { ProtectedRoute, PublicOnlyRoute } from './ProtectedRoute';
 
 export function AppRoutes() {
   return (
     <Routes>
-      {/* Public Customer QR Ordering Routes (Separate Mobile-First UI) */}
+      {/* Public Customer QR Ordering & Real-Time Tracking (Mobile-First UI) */}
       <Route
         path="/menu/:restaurantSlug/table/:qrToken"
         element={<CustomerMenuPage />}
@@ -39,7 +43,29 @@ export function AppRoutes() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       </Route>
 
-      {/* Protected Dashboard Routes */}
+      {/* Dedicated Full-Screen Kitchen Display System (KDS) */}
+      <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.OPERATE_KDS} />}>
+        <Route path="/kds" element={<KdsDisplayPage />} />
+      </Route>
+
+      {/* Dedicated Staff & Waiter Dashboard */}
+      <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.VIEW_STAFF_ORDERS} />}>
+        <Route path="/staff" element={<StaffLayout />}>
+          <Route index element={<Navigate to="/staff/overview" replace />} />
+          <Route path="overview" element={<StaffDashboardPage filterMode="overview" />} />
+          <Route path="new-orders" element={<StaffDashboardPage filterMode="new" />} />
+          <Route path="active" element={<StaffDashboardPage filterMode="active" />} />
+          <Route path="preparing" element={<StaffDashboardPage filterMode="preparing" />} />
+          <Route path="ready" element={<StaffDashboardPage filterMode="ready" />} />
+          <Route path="served" element={<StaffDashboardPage filterMode="served" />} />
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TABLES} />}>
+            <Route path="tables" element={<TablesPage />} />
+          </Route>
+          <Route path="history" element={<StaffDashboardPage filterMode="history" />} />
+        </Route>
+      </Route>
+
+      {/* Protected Admin Dashboard Routes */}
       <Route element={<ProtectedRoute />}>
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<Navigate to="/admin/overview" replace />} />
@@ -55,6 +81,10 @@ export function AppRoutes() {
 
           <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TABLES} />}>
             <Route path="tables" element={<TablesPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_STATIONS} />}>
+            <Route path="kitchen-stations" element={<KitchenStationsPage />} />
           </Route>
 
           <Route path="restaurant" element={<RestaurantProfilePage />} />

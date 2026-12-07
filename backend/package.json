@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -21,6 +21,10 @@
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
     "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4",
     "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }

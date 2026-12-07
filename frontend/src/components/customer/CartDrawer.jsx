@@ -29,6 +29,7 @@ export function CartDrawer({
   onOrderPlaced,
 }) {
   const [selectedOfferId, setSelectedOfferId] = useState('');
+  const [customerName, setCustomerName] = useState('');
   const [specialInstructions, setSpecialInstructions] = useState('');
   const [validatedSummary, setValidatedSummary] = useState(null);
   const [validating, setValidating] = useState(false);
@@ -89,6 +90,7 @@ export function CartDrawer({
         restaurantSlug,
         qrToken,
         offerId: selectedOfferId || null,
+        customerName: customerName.trim(),
         specialInstructions: specialInstructions.trim(),
         idempotencyKey: checkoutKey,
         items: cartItems.map((entry) => ({
@@ -254,19 +256,34 @@ export function CartDrawer({
                 </div>
               )}
 
-              {/* Order-level Instructions */}
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Order Note for Staff / Kitchen (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={500}
-                  value={specialInstructions}
-                  onChange={(e) => setSpecialInstructions(e.target.value)}
-                  placeholder="e.g. Bring drinks first, extra plates..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
-                />
+              {/* Optional Guest Name & Order Instructions */}
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Your Name (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="e.g. Riya (helps staff address your order)"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Order Note for Staff / Kitchen (optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={specialInstructions}
+                    onChange={(e) => setSpecialInstructions(e.target.value)}
+                    placeholder="e.g. Bring drinks first, extra plates..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
               </div>
             </>
           )}
