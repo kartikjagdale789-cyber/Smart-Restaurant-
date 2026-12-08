@@ -1,16 +1,22 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
+import { env } from '../config/env.js';
+import { BillingAuditLog } from '../models/BillingAuditLog.js';
 import { Category } from '../models/Category.js';
+import { Invoice } from '../models/Invoice.js';
 import { MenuItem } from '../models/MenuItem.js';
 import { Offer } from '../models/Offer.js';
 import { Order } from '../models/Order.js';
+import { Payment } from '../models/Payment.js';
 import { Restaurant } from '../models/Restaurant.js';
 import { RestaurantTable } from '../models/RestaurantTable.js';
 import { TableSession } from '../models/TableSession.js';
 import { emitCustomerOrderEvent, emitStaffEvent } from '../sockets/realtimeEvents.js';
 import { createNotification } from './notificationService.js';
 import { AppError } from '../utils/AppError.js';
+import { calculateBillTotals, round2 } from '../utils/billingCalculator.js';
 import { generateSecureToken, hashToken } from '../utils/cryptoTokens.js';
+import { runWithOptionalTransaction } from '../utils/dbTransaction.js';
 
 /**
  * Resolves and verifies a restaurant + table pair using the restaurant slug and hashed QR token.
@@ -559,4 +565,326 @@ export async function listCustomerSessionOrders(incomingSessionToken = '') {
     restaurantId: session.restaurantId,
     tableSessionId: session._id,
   }).sort({ createdAt: -1 });
+}
+
+/**
+ * Ensures an active invoice exists for a customer order and creates ONE full-bill Razorpay order.
+ * Never creates per-friend transactions or partial customer payment links.
+ */
+export async function createCustomerFullBillRazorpayOrder(orderId, incomingSessionToken = '') {
+  const session = await resolveSessionStrictly(incomingSessionToken);
+
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new AppError('Invalid order ID.', 400);
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+  if (order.tableSessionId?.toString() !== session._id.toString()) {
+    throw new AppError('Access denied: this order belongs to another table session.', 403);
+  }
+  if (['rejected', 'cancelled'].includes(order.orderStatus)) {
+    throw new AppError('Rejected or cancelled orders cannot be paid.', 400);
+  }
+  if (['PAID', 'paid'].includes(order.paymentStatus)) {
+    throw new AppError('This order is already paid in full.', 400);
+  }
+
+  if (!env.isRazorpayConfigured) {
+    throw new AppError(
+      'Online payment gateway is not configured yet. Collect equal shares from friends and pay the full bill at the counter / POS.',
+      503
+    );
+  }
+
+  const restaurant = await Restaurant.findById(order.restaurantId);
+  if (!restaurant) {
+    throw new AppError('Restaurant not found.', 404);
+  }
+
+  let invoice = await Invoice.findOne({ orderId: order._id, status: 'active' });
+  if (!invoice) {
+    const bill = calculateBillTotals({
+      subtotal: order.subtotal,
+      discount: order.discount || 0,
+      settings: restaurant.settings,
+    });
+    const prefix = restaurant.settings?.invoicePrefix || 'INV';
+    const invNum = `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
+      .randomBytes(3)
+      .toString('hex')
+      .toUpperCase()}`;
+
+    invoice = await Invoice.create({
+      restaurantId: restaurant._id,
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      invoiceNumber: invNum,
+      tableId: order.tableId || null,
+      tableNumber: order.tableNumber || 'Walk-In',
+      orderSource: 'qr',
+      customerName: order.customerName || '',
+      restaurantSnapshot: {
+        name: restaurant.name,
+        logo: restaurant.logo || '',
+        email: restaurant.email || '',
+        phone: restaurant.phone || '',
+        address: restaurant.address || '',
+        city: restaurant.city || '',
+        state: restaurant.state || '',
+        country: restaurant.country || '',
+        gstNumber: restaurant.gstNumber || '',
+        currency: restaurant.currency || 'INR',
+      },
+      items: order.items.map((item) => ({
+        menuItemId: item.menuItemId,
+        name: item.name,
+        portionName: item.portionName,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        lineTotal: item.lineTotal,
+        customizations: item.customizations || [],
+        spiceLevel: item.spiceLevel || '',
+        specialInstructions: item.specialInstructions || '',
+      })),
+      subtotal: bill.subtotal,
+      discount: bill.discount,
+      discountReason: order.discountReason || '',
+      taxEnabled: bill.taxEnabled,
+      cgstRate: bill.cgstRate,
+      sgstRate: bill.sgstRate,
+      cgstAmount: bill.cgstAmount,
+      sgstAmount: bill.sgstAmount,
+      taxRate: bill.taxRate,
+      taxAmount: bill.taxAmount,
+      serviceChargeRate: bill.serviceChargeRate,
+      serviceChargeAmount: bill.serviceChargeAmount,
+      roundingAdjustment: bill.roundingAdjustment,
+      grandTotal: bill.grandTotal,
+      amountPaid: 0,
+      remainingBalance: bill.grandTotal,
+      refundedAmount: 0,
+      paymentStatus: 'UNPAID',
+      generatedBy: order.acceptedBy || restaurant.owner,
+      billedAt: new Date(),
+    });
+
+    await Order.findByIdAndUpdate(order._id, {
+      $set: {
+        invoiceId: invoice._id,
+        taxRate: bill.taxRate,
+        tax: bill.taxAmount,
+        serviceCharge: bill.serviceChargeAmount,
+        totalAmount: bill.grandTotal,
+      },
+    });
+  }
+
+  const fullBalance = round2(invoice.remainingBalance);
+  if (fullBalance <= 0) {
+    throw new AppError('This bill has no remaining balance.', 400);
+  }
+
+  const authHeader = Buffer.from(
+    `${env.razorpay.keyId}:${env.razorpay.keySecret}`
+  ).toString('base64');
+
+  const response = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${authHeader}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      amount: Math.round(fullBalance * 100),
+      currency: restaurant.currency || 'INR',
+      receipt: invoice.invoiceNumber,
+      notes: {
+        invoiceId: invoice._id.toString(),
+        restaurantId: restaurant._id.toString(),
+        orderId: order._id.toString(),
+      },
+    }),
+  });
+
+  const rpOrder = await response.json();
+  if (!response.ok) {
+    throw new AppError(
+      rpOrder?.error?.description || 'Failed to initiate Razorpay checkout.',
+      502
+    );
+  }
+
+  return {
+    gatewayOrderId: rpOrder.id,
+    amount: fullBalance,
+    amountInSubunits: rpOrder.amount,
+    currency: rpOrder.currency,
+    keyId: env.razorpay.keyId,
+    invoiceId: invoice._id,
+  };
+}
+
+/**
+ * Verifies Razorpay signature and records ONE complete full-bill payment.
+ * Updates Order & Invoice status to PAID only after successful full payment verification.
+ */
+export async function verifyCustomerFullBillRazorpayPayment(
+  orderId,
+  payload,
+  incomingSessionToken = ''
+) {
+  const session = await resolveSessionStrictly(incomingSessionToken);
+
+  if (!env.isRazorpayConfigured) {
+    throw new AppError('Razorpay gateway is not configured on the server.', 503);
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+  if (order.tableSessionId?.toString() !== session._id.toString()) {
+    throw new AppError('Access denied: this order belongs to another table session.', 403);
+  }
+
+  const expectedSignature = crypto
+    .createHmac('sha256', env.razorpay.keySecret)
+    .update(`${payload.razorpay_order_id}|${payload.razorpay_payment_id}`)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(String(payload.razorpay_signature || ''), 'utf8');
+  const expBuf = Buffer.from(expectedSignature, 'utf8');
+
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    throw new AppError('Payment signature verification failed.', 400);
+  }
+
+  const authHeader = Buffer.from(
+    `${env.razorpay.keyId}:${env.razorpay.keySecret}`
+  ).toString('base64');
+  const payRes = await fetch(
+    `https://api.razorpay.com/v1/payments/${payload.razorpay_payment_id}`,
+    { headers: { Authorization: `Basic ${authHeader}` } }
+  );
+  const rpPayment = await payRes.json();
+  if (!payRes.ok || !['captured', 'authorized'].includes(rpPayment.status)) {
+    throw new AppError('Payment could not be confirmed as captured.', 400);
+  }
+
+  const verifiedAmount = round2(Number(rpPayment.amount) / 100);
+
+  return runWithOptionalTransaction(async (txSession) => {
+    const opts = txSession ? { session: txSession } : {};
+
+    const invoice = await Invoice.findOne(
+      { orderId: order._id, status: 'active' },
+      null,
+      opts
+    );
+    if (!invoice) {
+      throw new AppError('Invoice not found for this order.', 404);
+    }
+
+    const existingPay = await Payment.findOne(
+      { gatewayPaymentId: payload.razorpay_payment_id },
+      null,
+      opts
+    );
+    if (existingPay) {
+      const freshOrder = await Order.findById(order._id, null, opts).populate(
+        'restaurantId',
+        'name slug logo currency city'
+      );
+      return { order: freshOrder, invoice };
+    }
+
+    if (verifiedAmount + 0.01 < round2(invoice.remainingBalance)) {
+      throw new AppError(
+        'Customer checkout requires full bill settlement in one transaction.',
+        400
+      );
+    }
+
+    const updatedInvoice = await Invoice.findOneAndUpdate(
+      {
+        _id: invoice._id,
+        remainingBalance: { $gt: 0 },
+      },
+      {
+        $set: {
+          amountPaid: invoice.grandTotal,
+          remainingBalance: 0,
+          paymentStatus: 'PAID',
+        },
+      },
+      { new: true, ...opts }
+    );
+
+    if (!updatedInvoice) {
+      throw new AppError('Invoice is already paid.', 400);
+    }
+
+    const [createdPayment] = await Payment.create(
+      [
+        {
+          restaurantId: invoice.restaurantId,
+          invoiceId: invoice._id,
+          orderId: order._id,
+          paymentReference: `PAY-${Date.now().toString().slice(-6)}-${crypto
+            .randomBytes(4)
+            .toString('hex')
+            .toUpperCase()}`,
+          method: 'online',
+          amount: verifiedAmount,
+          status: 'completed',
+          notes: `Customer Full Bill Razorpay ${payload.razorpay_payment_id}`,
+          gateway: 'razorpay',
+          gatewayOrderId: payload.razorpay_order_id,
+          gatewayPaymentId: payload.razorpay_payment_id,
+          gatewaySignature: payload.razorpay_signature,
+          processedBy: invoice.generatedBy,
+          paidAt: new Date(),
+        },
+      ],
+      opts
+    );
+
+    const updatedOrder = await Order.findByIdAndUpdate(
+      order._id,
+      {
+        $set: {
+          paidAmount: invoice.grandTotal,
+          paymentStatus: 'PAID',
+        },
+      },
+      { new: true, ...opts }
+    ).populate('restaurantId', 'name slug logo currency city');
+
+    await BillingAuditLog.create(
+      [
+        {
+          restaurantId: invoice.restaurantId,
+          actorId: null,
+          actorRole: 'customer',
+          action: 'RAZORPAY_VERIFIED',
+          orderId: order._id,
+          invoiceId: invoice._id,
+          paymentId: createdPayment._id,
+          details: {
+            amount: verifiedAmount,
+            paymentStatus: 'PAID',
+          },
+        },
+      ],
+      opts
+    );
+
+    emitStaffEvent(invoice.restaurantId, 'staff:order-paid', { order: updatedOrder });
+    emitCustomerOrderEvent(updatedOrder, 'order:paid');
+
+    return { order: updatedOrder, invoice: updatedInvoice };
+  });
 }

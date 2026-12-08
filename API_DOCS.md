@@ -208,6 +208,8 @@ Returns all 7 roles, descriptions, ranks, permission matrix, and assignable role
 - `POST /api/customer/orders` — Requires valid `qrToken` + `x-table-session` header. Blocks unavailable items, ignores client-supplied prices, supports `idempotencyKey`, and creates `Order` with `orderStatus: "pending_verification"` and `paymentStatus: "unpaid"`
 - `GET /api/customer/orders` — Lists orders belonging strictly to the caller's `x-table-session`
 - `GET /api/customer/orders/:orderId` — Returns order details only if `order.tableSessionId` matches the caller's `x-table-session` (`403` otherwise)
+- `POST /api/customer/orders/:orderId/pay/razorpay-order` — Initiates a single full-bill Razorpay gateway order for the caller's active `x-table-session` (used for both Pay Full Bill and equal Split Bill with Friends collection; returns `503` if Razorpay credentials are unconfigured)
+- `POST /api/customer/orders/:orderId/pay/razorpay-verify` — Verifies HMAC-SHA256 `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }` for the caller's `x-table-session`, settles the full bill in a single `Payment` transaction, marks `Order.paymentStatus = "PAID"` and `Invoice.paymentStatus = "PAID"`, and emits `order:paid` / `staff:order-paid`
 
 ---
 
@@ -254,8 +256,8 @@ Returns all 7 roles, descriptions, ranks, permission matrix, and assignable role
 
 Handshake authentication requires either `auth: { token: "<JWT>" }` (staff/kitchen) or `auth: { tableSessionToken: "<token>" }` (customer). Rooms are assigned strictly server-side:
 
-- **Customer Room** (`restaurant:{id}:session:{sessionId}`): `order:placed`, `order:accepted`, `order:rejected`, `order:preparing`, `order:ready`, `order:served`
-- **Staff Room** (`restaurant:{id}:staff`): `staff:new-order`, `staff:order-accepted`, `staff:order-rejected`, `staff:order-sent-to-kitchen`, `staff:order-preparing`, `staff:order-ready`, `staff:order-served`, `staff:order-delayed`
+- **Customer Room** (`restaurant:{id}:session:{sessionId}`): `order:placed`, `order:accepted`, `order:rejected`, `order:preparing`, `order:ready`, `order:served`, `order:paid`
+- **Staff Room** (`restaurant:{id}:staff`): `staff:new-order`, `staff:order-accepted`, `staff:order-rejected`, `staff:order-sent-to-kitchen`, `staff:order-preparing`, `staff:order-ready`, `staff:order-served`, `staff:order-delayed`, `staff:order-paid`
 - **Kitchen Station Rooms** (`restaurant:{id}:station:{stationId}` & `restaurant:{id}:kds`): `kitchen:new-ticket`, `kitchen:ticket-accepted`, `kitchen:ticket-started`, `kitchen:ticket-ready`, `kitchen:ticket-cancelled`, `kitchen:ticket-priority`, `kitchen:ticket-delayed`
 - **Notifications**: `notification:new`
 

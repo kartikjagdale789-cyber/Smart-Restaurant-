@@ -55,3 +55,30 @@ export const listSessionOrders = asyncHandler(async (req, res) => {
     data: { orders },
   });
 });
+
+export const createCustomerRazorpayOrder = asyncHandler(async (req, res) => {
+  const sessionToken = req.headers['x-table-session'] || '';
+  const data = await customerService.createCustomerFullBillRazorpayOrder(
+    req.params.orderId,
+    sessionToken
+  );
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Razorpay checkout order created for full bill.',
+    data,
+  });
+});
+
+export const verifyCustomerRazorpayPayment = asyncHandler(async (req, res) => {
+  const sessionToken = req.headers['x-table-session'] || '';
+  const data = await customerService.verifyCustomerFullBillRazorpayPayment(
+    req.params.orderId,
+    req.body,
+    sessionToken
+  );
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: 'Full bill payment verified and completed.',
+    data,
+  });
+});

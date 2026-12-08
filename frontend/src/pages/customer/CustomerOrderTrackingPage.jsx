@@ -11,6 +11,7 @@ import {
   WifiOff,
   XCircle,
 } from 'lucide-react';
+import { CustomerBillPaymentCard } from '../../components/customer/CustomerBillPaymentCard';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { PageLoader } from '../../components/ui/Spinner';
@@ -115,6 +116,8 @@ export function CustomerOrderTrackingPage() {
         toast.success('Enjoy your meal!', 'Order Served');
       } else if (eventName === 'order:rejected') {
         toast.error(payload.rejectionReason || 'Your order was declined by staff.', 'Order Rejected');
+      } else if (eventName === 'order:paid') {
+        toast.success('Full bill payment confirmed!', 'Paid');
       }
     };
 
@@ -125,6 +128,7 @@ export function CustomerOrderTrackingPage() {
       'order:preparing',
       'order:ready',
       'order:served',
+      'order:paid',
     ];
 
     socket.on('connect', onConnect);
@@ -398,6 +402,18 @@ export function CustomerOrderTrackingPage() {
             </Button>
           </Link>
         </div>
+
+        {/* Customer Split Bill Calculator & Single Full-Bill Checkout */}
+        <CustomerBillPaymentCard
+          restaurantSlug={restaurantSlug}
+          qrToken={qrToken}
+          order={order}
+          currency={currency}
+          onPaymentCompleted={(updatedOrder) => {
+            if (updatedOrder) setOrder(updatedOrder);
+            else loadOrder(true);
+          }}
+        />
       </div>
     </div>
   );

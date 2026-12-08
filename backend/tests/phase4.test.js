@@ -452,4 +452,58 @@ describe('RestaurantOS Phase 4 POS, Billing, Payments, Refunds & Reports Suite',
     assert.equal(crossRep.status, 200);
     assert.equal(crossRep.data.data.kpis.todaySales, 0);
   });
+
+  it('13. Customer Full-Bill Checkout: session ownership, single full-bill flow & honest 503 without Razorpay keys', async () => {
+    // Missing session header must be rejected
+    const missingSess = await api(`/customer/orders/${qrOrderId}/pay/razorpay-order`, {
+      method: 'POST',
+    });
+    assert.ok([401, 403].includes(missingSess.status));
+
+    // Create a second table & session to verify cross-table session isolation (403)
+    const t2 = await api('/tables', {
+      method: 'POST',
+      token: ownerToken,
+      body: { tableNumber: 'T-2', seatingCapacity: 2 },
+    });
+    const t2Qr = await api(`/tables/${t2.data.data.table._id}/qr`, { token: ownerToken });
+    const t2QrToken = t2Qr.data.data.qrUrl.split('/table/')[1];
+    const t2MenuScan = await api(`/customer/menu/${restaurantSlug}/${t2QrToken}`);
+    const otherTableSession = t2MenuScan.data.data.session.sessionToken;
+
+    // Place a fresh unpaid customer QR order on Table 1
+    const freshOrdRes = await api('/customer/orders', {
+      method: 'POST',
+      tableSession: customerSessionToken,
+      body: {
+        restaurantSlug,
+        qrToken: table1QrToken,
+        customerName: 'Split Bill Customer',
+        items: [{ menuItemId: lassiId, quantity: 4 }],
+      },
+    });
+    assert.equal(freshOrdRes.status, 201);
+    const freshOrderId = freshOrdRes.data.data.order._id;
+
+    // Another table's session cannot initiate payment on Table 1's order
+    const wrongSessRes = await api(`/customer/orders/${freshOrderId}/pay/razorpay-order`, {
+      method: 'POST',
+      tableSession: otherTableSession,
+    });
+    assert.equal(wrongSessRes.status, 403);
+
+    // Valid session gets honest 503 when Razorpay credentials are missing (never fakes PAID)
+    const payOrderRes = await api(`/customer/orders/${freshOrderId}/pay/razorpay-order`, {
+      method: 'POST',
+      tableSession: customerSessionToken,
+    });
+    assert.equal(payOrderRes.status, 503);
+
+    // Verify order remains strictly unpaid and unmodified
+    const orderCheck = await api(`/customer/orders/${freshOrderId}`, {
+      tableSession: customerSessionToken,
+    });
+    assert.equal(orderCheck.status, 200);
+    assert.equal(orderCheck.data.data.order.paymentStatus, 'unpaid');
+  });
 });

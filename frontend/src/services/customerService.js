@@ -87,4 +87,24 @@ export const customerService = {
     });
     return data.data.orders;
   },
+
+  async createFullBillRazorpayOrder(restaurantSlug, qrToken, orderId) {
+    const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
+    const { data } = await customerApi.post(
+      `/customer/orders/${orderId}/pay/razorpay-order`,
+      {},
+      { headers: sessionToken ? { 'x-table-session': sessionToken } : {} }
+    );
+    return data.data;
+  },
+
+  async verifyFullBillRazorpayPayment(restaurantSlug, qrToken, orderId, payload) {
+    const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
+    const { data } = await customerApi.post(
+      `/customer/orders/${orderId}/pay/razorpay-verify`,
+      payload,
+      { headers: sessionToken ? { 'x-table-session': sessionToken } : {} }
+    );
+    return data.data;
+  },
 };

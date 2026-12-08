@@ -31,3 +31,9 @@ export const createCustomerOrderSchema = z.object({
   specialInstructions: z.string().trim().max(500).optional().default(''),
   idempotencyKey: z.string().trim().max(100).optional(),
 });
+
+export const customerRazorpayVerifySchema = z.object({
+  razorpay_order_id: z.string().trim().min(1),
+  razorpay_payment_id: z.string().trim().min(1),
+  razorpay_signature: z.string().trim().min(1),
+});

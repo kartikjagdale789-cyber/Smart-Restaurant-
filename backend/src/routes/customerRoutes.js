@@ -5,6 +5,7 @@ import * as customerController from '../controllers/customerController.js';
 import { validateBody } from '../middleware/validateMiddleware.js';
 import {
   createCustomerOrderSchema,
+  customerRazorpayVerifySchema,
   validateCartSchema,
 } from '../validators/customerValidator.js';
 
@@ -28,5 +29,11 @@ router.post('/cart/validate', validateBody(validateCartSchema), customerControll
 router.post('/orders', validateBody(createCustomerOrderSchema), customerController.placeOrder);
 router.get('/orders', customerController.listSessionOrders);
 router.get('/orders/:orderId', customerController.getCustomerOrder);
+router.post('/orders/:orderId/pay/razorpay-order', customerController.createCustomerRazorpayOrder);
+router.post(
+  '/orders/:orderId/pay/razorpay-verify',
+  validateBody(customerRazorpayVerifySchema),
+  customerController.verifyCustomerRazorpayPayment
+);
 
 export default router;
