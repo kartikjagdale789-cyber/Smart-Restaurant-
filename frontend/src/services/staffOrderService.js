@@ -13,7 +13,11 @@ export const staffOrderService = {
 
   async acceptOrder(id) {
     const { data } = await api.patch(`/staff/orders/${id}/accept`);
-    return data.data.order;
+    const order = data.data.order;
+    if (data.data.stockWarnings?.length) {
+      order._stockWarnings = data.data.stockWarnings;
+    }
+    return order;
   },
 
   async rejectOrder(id, reason) {
@@ -34,5 +38,10 @@ export const staffOrderService = {
   async updatePriority(id, priority) {
     const { data } = await api.patch(`/staff/orders/${id}/priority`, { priority });
     return data.data.order;
+  },
+
+  async cancelOrder(id, reason = 'Cancelled by staff') {
+    const { data } = await api.patch(`/staff/orders/${id}/cancel`, { reason });
+    return data.data;
   },
 };

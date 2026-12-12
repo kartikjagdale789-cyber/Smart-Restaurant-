@@ -24,7 +24,9 @@ import { Card, CardBody, CardHeader } from '../../components/ui/Card';
 import { PageLoader } from '../../components/ui/Spinner';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
+import { getStoredToken } from '../../services/api';
 import { posService } from '../../services/posService';
+import { createStaffSocket } from '../../services/socketClient';
 import { extractApiError, formatCurrency } from '../../utils/formatters';
 import { PERMISSIONS, hasUserPermission } from '../../utils/roles';
 
@@ -54,7 +56,9 @@ export function PosPage() {
   const [loading, setLoading] = useState(true);
 
   const [selectedTableId, setSelectedTableId] = useState(''); // '' = Walk-In
+  const [activeBillingSession, setActiveBillingSession] = useState(null);
   const [activeOrder, setActiveOrder] = useState(null);
+  const [addingNewRound, setAddingNewRound] = useState(false);
   const [draftItems, setDraftItems] = useState([]);
   const [itemsDirty, setItemsDirty] = useState(false);
 
@@ -80,6 +84,28 @@ export function PosPage() {
         const data = await posService.getWorkspace();
         setWorkspace(data);
 
+        if (preserveSelection && activeBillingSession) {
+          const updatedSess = (data.billingSessions || []).find(
+            (s) => s._id === activeBillingSession._id
+          );
+          if (updatedSess) {
+            setActiveBillingSession(updatedSess);
+            const latestOrd = updatedSess.orders?.[updatedSess.orders.length - 1] || null;
+            setActiveOrder(latestOrd);
+            if (!addingNewRound && latestOrd && (updatedSess.orders || []).length === 1) {
+              setDraftItems(mapOrderItemsToDraft(latestOrd.items));
+              setItemsDirty(false);
+            }
+            return;
+          }
+          setActiveBillingSession(null);
+          setActiveOrder(null);
+          setAddingNewRound(false);
+          setDraftItems([]);
+          setItemsDirty(false);
+          return;
+        }
+
         if (preserveSelection && activeOrder) {
           const updatedMatch = (data.openOrders || []).find(
             (o) => o._id === activeOrder._id
@@ -100,22 +126,62 @@ export function PosPage() {
         setLoading(false);
       }
     },
-    [activeOrder, toast]
+    [activeBillingSession, activeOrder, addingNewRound, toast]
   );
 
   useEffect(() => {
     loadWorkspace(false);
   }, []);
 
+  // Real-time Socket.IO updates so cashier combined bills update immediately on new QR/POS rounds or payment
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) return;
+    const socket = createStaffSocket(token);
+    const refresh = () => loadWorkspace(true);
+    const events = [
+      'billing:session-updated',
+      'staff:new-order',
+      'staff:order-accepted',
+      'staff:order-rejected',
+      'staff:order-sent-to-kitchen',
+      'staff:order-preparing',
+      'staff:order-ready',
+      'staff:order-served',
+      'staff:order-paid',
+    ];
+    for (const ev of events) {
+      socket.on(ev, refresh);
+    }
+    return () => {
+      for (const ev of events) {
+        socket.off(ev, refresh);
+      }
+      socket.disconnect();
+    };
+  }, [loadWorkspace]);
+
   const selectTable = (table) => {
     setSelectedTableId(table._id);
-    if (table.activeOrder) {
+    setAddingNewRound(false);
+    if (table.activeBillingSession) {
+      const sess = table.activeBillingSession;
+      setActiveBillingSession(sess);
+      const latestOrd = sess.orders?.[sess.orders.length - 1] || table.activeOrder || null;
+      setActiveOrder(latestOrd);
+      setDraftItems(latestOrd && (sess.orders || []).length === 1 ? mapOrderItemsToDraft(latestOrd.items) : []);
+      setCustomerName(latestOrd?.customerName || '');
+      setSpecialInstructions(latestOrd?.specialInstructions || '');
+      setItemsDirty(false);
+    } else if (table.activeOrder) {
+      setActiveBillingSession(null);
       setActiveOrder(table.activeOrder);
       setDraftItems(mapOrderItemsToDraft(table.activeOrder.items));
       setCustomerName(table.activeOrder.customerName || '');
       setSpecialInstructions(table.activeOrder.specialInstructions || '');
       setItemsDirty(false);
     } else {
+      setActiveBillingSession(null);
       setActiveOrder(null);
       setDraftItems([]);
       setCustomerName('');
@@ -126,7 +192,9 @@ export function PosPage() {
 
   const selectWalkInNew = () => {
     setSelectedTableId('');
+    setActiveBillingSession(null);
     setActiveOrder(null);
+    setAddingNewRound(false);
     setDraftItems([]);
     setCustomerName('');
     setSpecialInstructions('');
@@ -135,7 +203,12 @@ export function PosPage() {
 
   const selectExistingOrder = (order) => {
     setSelectedTableId(order.tableId || '');
+    const matchingSession = (workspace?.billingSessions || []).find((s) =>
+      (s.orderIds || []).some((id) => id === order._id)
+    );
+    setActiveBillingSession(matchingSession || null);
     setActiveOrder(order);
+    setAddingNewRound(false);
     setDraftItems(mapOrderItemsToDraft(order.items));
     setCustomerName(order.customerName || '');
     setSpecialInstructions(order.specialInstructions || '');
@@ -254,13 +327,21 @@ export function PosPage() {
         sendToKitchen: sendToKitchenOnCreate,
         items: toOrderItemPayload(draftItems),
       });
-      toast.success(`POS Order ${created.orderNumber} created.`);
-      setActiveOrder(created);
-      setDraftItems(mapOrderItemsToDraft(created.items));
+      toast.success(`POS Order ${created.orderNumber} added to bill.`);
+      setAddingNewRound(false);
       setItemsDirty(false);
-      await loadWorkspace(false);
+      const freshData = await posService.getWorkspace();
+      setWorkspace(freshData);
+      const matchedSession = (freshData.billingSessions || []).find((s) =>
+        (s.orderIds || []).some((id) => id === created._id)
+      );
+      setActiveBillingSession(matchedSession || null);
       setActiveOrder(created);
-      setDraftItems(mapOrderItemsToDraft(created.items));
+      setDraftItems(
+        matchedSession && (matchedSession.orders || []).length === 1
+          ? mapOrderItemsToDraft(created.items)
+          : []
+      );
     } catch (err) {
       toast.error(extractApiError(err, 'Unable to create POS order.'));
     } finally {
@@ -290,16 +371,28 @@ export function PosPage() {
 
   const handleApplyDiscount = async (e) => {
     e.preventDefault();
-    if (!activeOrder) return;
+    if (!activeBillingSession && !activeOrder) return;
     setBusy(true);
     try {
-      const updated = await posService.applyDiscount(activeOrder._id, {
-        discountType,
-        discountValue: Number(discountValue || 0),
-        reason: discountReason.trim(),
-      });
-      setActiveOrder(updated);
-      toast.success('Discount applied and tax recalculated.');
+      if (activeBillingSession) {
+        const updatedSess = await posService.applySessionDiscount(
+          activeBillingSession._id,
+          {
+            discountType,
+            discountValue: Number(discountValue || 0),
+            reason: discountReason.trim(),
+          }
+        );
+        setActiveBillingSession((prev) => ({ ...(prev || {}), ...updatedSess }));
+      } else {
+        const updated = await posService.applyDiscount(activeOrder._id, {
+          discountType,
+          discountValue: Number(discountValue || 0),
+          reason: discountReason.trim(),
+        });
+        setActiveOrder(updated);
+      }
+      toast.success('Discount applied and combined GST recalculated.');
       await loadWorkspace(true);
     } catch (err) {
       toast.error(extractApiError(err, 'Unable to apply discount.'));
@@ -309,15 +402,17 @@ export function PosPage() {
   };
 
   const handleGenerateBillAndPay = async (openPayment = false) => {
-    if (!activeOrder) return;
+    if (!activeBillingSession && !activeOrder) return;
     if (itemsDirty) {
       toast.error('Please save your item changes before generating the bill.');
       return;
     }
     setBusy(true);
     try {
-      const invoice = await posService.generateInvoice(activeOrder._id);
-      toast.success(`Invoice ${invoice.invoiceNumber} ready.`);
+      const invoice = activeBillingSession
+        ? await posService.generateSessionInvoice(activeBillingSession._id)
+        : await posService.generateInvoice(activeOrder._id);
+      toast.success(`Combined Invoice ${invoice.invoiceNumber} ready.`);
       await loadWorkspace(true);
       if (openPayment) {
         setPaymentInvoice(invoice);
@@ -334,9 +429,17 @@ export function PosPage() {
   if (loading) return <PageLoader label="Loading POS terminal..." />;
 
   const currency = workspace?.restaurant?.currency || 'INR';
-  const activeInvoice = activeOrder?.invoiceId?._id ? activeOrder.invoiceId : null;
+  const sessionOrdersList = activeBillingSession?.orders || (activeOrder ? [activeOrder] : []);
+  const isMultiRoundBill = sessionOrdersList.length > 1;
+  const activeInvoice = activeBillingSession?.invoiceId?._id
+    ? activeBillingSession.invoiceId
+    : activeOrder?.invoiceId?._id
+    ? activeOrder.invoiceId
+    : null;
   const isOrderLocked = Boolean(
-    activeOrder && (activeOrder.paidAmount > 0 || activeInvoice?.amountPaid > 0)
+    (activeBillingSession && activeBillingSession.paidAmount > 0) ||
+      (activeOrder && activeOrder.paidAmount > 0) ||
+      activeInvoice?.amountPaid > 0
   );
   const draftEstimatedSubtotal = draftItems.reduce(
     (s, i) => s + Number(i.unitPrice || 0) * Number(i.quantity || 1),
@@ -401,7 +504,12 @@ export function PosPage() {
                     </Badge>
                   </div>
                   <p className="mt-1 truncate text-[11px] text-slate-500">
-                    {table.activeOrder
+                    {table.activeBillingSession
+                      ? `${table.activeBillingSession.orders?.length || 1} order(s) · ${formatCurrency(
+                          table.activeBillingSession.grandTotal,
+                          currency
+                        )}`
+                      : table.activeOrder
                       ? `${table.activeOrder.orderNumber} · ${formatCurrency(
                           table.activeOrder.totalAmount,
                           currency
@@ -538,7 +646,9 @@ export function PosPage() {
           <Card className="sticky top-20">
             <CardHeader
               title={
-                activeOrder
+                activeBillingSession
+                  ? `${activeBillingSession.tableNumber} – Active Bill`
+                  : activeOrder
                   ? `${activeOrder.orderNumber} · ${activeOrder.tableNumber}`
                   : selectedTableId
                   ? `New Order · Table ${
@@ -549,27 +659,35 @@ export function PosPage() {
               }
               description={
                 activeInvoice
-                  ? `Invoice ${activeInvoice.invoiceNumber} (${activeInvoice.paymentStatus})`
+                  ? `Combined Invoice ${activeInvoice.invoiceNumber} (${activeInvoice.paymentStatus})${
+                      activeBillingSession ? ` · ${activeBillingSession.sessionNumber}` : ''
+                    }`
+                  : activeBillingSession
+                  ? `Session #${activeBillingSession.sessionNumber} · ${sessionOrdersList.length} Order Round(s)`
                   : activeOrder
                   ? `Order Status: ${activeOrder.orderStatus}`
                   : 'Add dishes from the left panel'
               }
               action={
-                activeOrder && (
+                (activeBillingSession || activeOrder) && (
                   <Badge
                     variant={
-                      (activeInvoice?.paymentStatus || activeOrder.paymentStatus) === 'PAID'
+                      (activeInvoice?.paymentStatus ||
+                        activeBillingSession?.paymentStatus ||
+                        activeOrder?.paymentStatus) === 'PAID'
                         ? 'emerald'
                         : 'amber'
                     }
                   >
-                    {activeInvoice?.paymentStatus || activeOrder.paymentStatus}
+                    {activeInvoice?.paymentStatus ||
+                      activeBillingSession?.paymentStatus ||
+                      activeOrder?.paymentStatus}
                   </Badge>
                 )
               }
             />
             <CardBody className="space-y-4">
-              {!activeOrder && (
+              {(!activeOrder || addingNewRound) && (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <input
                     type="text"
@@ -589,8 +707,86 @@ export function PosPage() {
                 </div>
               )}
 
-              {/* Bill Line Items */}
-              {draftItems.length === 0 ? (
+              {/* Multi-Round Combined Order View OR Single Editable Bill View */}
+              {!addingNewRound && sessionOrdersList.length > 0 && (isMultiRoundBill || activeBillingSession) ? (
+                <div className="space-y-3">
+                  <div className="max-h-64 space-y-2.5 overflow-y-auto pr-1">
+                    {sessionOrdersList.map((ord, rIdx) => (
+                      <div
+                        key={ord._id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 pb-1.5">
+                          <span className="text-xs font-bold text-slate-900">
+                            {ord.orderNumber}{' '}
+                            <span className="font-normal text-slate-500">
+                              (Round {ord.roundNumber || rIdx + 1})
+                            </span>
+                          </span>
+                          <Badge variant="indigo">{ord.orderStatus}</Badge>
+                        </div>
+                        <div className="space-y-1.5">
+                          {(ord.items || []).map((item, idx) => (
+                            <div
+                              key={`${item._id || idx}`}
+                              className="flex items-start justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="font-semibold text-slate-800">
+                                  {item.name} × {item.quantity}
+                                  {item.portionName ? ` (${item.portionName})` : ''}
+                                </p>
+                                {item.customizations?.length > 0 && (
+                                  <p className="text-[11px] text-slate-500">
+                                    {item.customizations
+                                      .map(
+                                        (c) =>
+                                          `${c.groupName}: ${(c.selectedOptions || [])
+                                            .map((o) => o.label)
+                                            .join(', ')}`
+                                      )
+                                      .join(' · ')}
+                                  </p>
+                                )}
+                                {item.specialInstructions && (
+                                  <p className="text-[11px] italic text-amber-700">
+                                    Note: {item.specialInstructions}
+                                  </p>
+                                )}
+                              </div>
+                              <span className="font-bold text-slate-900">
+                                {formatCurrency(item.lineTotal, currency)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {!isOrderLocked && (
+                    <div className="flex flex-wrap gap-2">
+                      {!isMultiRoundBill && (
+                        <span className="text-[11px] text-slate-500">
+                          Need to add another round to this table?
+                        </span>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setAddingNewRound(true);
+                          setDraftItems([]);
+                          setItemsDirty(false);
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add More Dishes to Table
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : draftItems.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 py-10 text-center">
                   <ShoppingCart className="mb-2 h-8 w-8 text-slate-300" />
                   <p className="text-xs font-medium text-slate-500">
@@ -664,7 +860,7 @@ export function PosPage() {
               )}
 
               {/* Discount Section (Owner/Manager) */}
-              {activeOrder && !isOrderLocked && canApplyDiscount && (
+              {(activeBillingSession || activeOrder) && !addingNewRound && !isOrderLocked && canApplyDiscount && (
                 <form
                   onSubmit={handleApplyDiscount}
                   className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2"
@@ -705,51 +901,85 @@ export function PosPage() {
                 </form>
               )}
 
-              {/* Server Totals */}
+              {/* Server Combined Totals */}
               <div className="space-y-1.5 border-t border-slate-100 pt-3 text-xs sm:text-sm">
                 <div className="flex justify-between text-slate-600">
-                  <span>Subtotal</span>
+                  <span>Combined Subtotal</span>
                   <span>
                     {formatCurrency(
-                      activeOrder && !itemsDirty
+                      !addingNewRound && activeBillingSession
+                        ? activeBillingSession.subtotal
+                        : activeOrder && !itemsDirty && !addingNewRound
                         ? activeOrder.subtotal
                         : draftEstimatedSubtotal,
                       currency
                     )}
                   </span>
                 </div>
-                {activeOrder && !itemsDirty && (
+                {!addingNewRound && (activeBillingSession || (activeOrder && !itemsDirty)) && (
                   <>
-                    {activeOrder.discount > 0 && (
+                    {(activeBillingSession ? activeBillingSession.discount : activeOrder.discount) > 0 && (
                       <div className="flex justify-between text-emerald-600">
                         <span>Discount</span>
-                        <span>-{formatCurrency(activeOrder.discount, currency)}</span>
+                        <span>
+                          -
+                          {formatCurrency(
+                            activeBillingSession
+                              ? activeBillingSession.discount
+                              : activeOrder.discount,
+                            currency
+                          )}
+                        </span>
                       </div>
                     )}
                     <div className="flex justify-between text-slate-600">
-                      <span>Tax / GST ({activeOrder.taxRate}%)</span>
-                      <span>{formatCurrency(activeOrder.tax, currency)}</span>
-                    </div>
-                    {activeOrder.serviceCharge > 0 && (
-                      <div className="flex justify-between text-slate-600">
-                        <span>Service Charge</span>
-                        <span>{formatCurrency(activeOrder.serviceCharge, currency)}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
-                      <span>Grand Total</span>
+                      <span>
+                        Tax / GST ({activeBillingSession ? activeBillingSession.taxRate : activeOrder.taxRate}
+                        %)
+                      </span>
                       <span>
                         {formatCurrency(
-                          activeInvoice?.grandTotal ?? activeOrder.totalAmount,
+                          activeBillingSession ? activeBillingSession.taxAmount : activeOrder.tax,
                           currency
                         )}
                       </span>
                     </div>
-                    {activeInvoice && (
+                    {(activeBillingSession
+                      ? activeBillingSession.serviceChargeAmount
+                      : activeOrder.serviceCharge) > 0 && (
+                      <div className="flex justify-between text-slate-600">
+                        <span>Service Charge</span>
+                        <span>
+                          {formatCurrency(
+                            activeBillingSession
+                              ? activeBillingSession.serviceChargeAmount
+                              : activeOrder.serviceCharge,
+                            currency
+                          )}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
+                      <span>Final Combined Total</span>
+                      <span>
+                        {formatCurrency(
+                          activeInvoice?.grandTotal ??
+                            activeBillingSession?.grandTotal ??
+                            activeOrder?.totalAmount,
+                          currency
+                        )}
+                      </span>
+                    </div>
+                    {(activeInvoice || activeBillingSession) && (
                       <div className="flex justify-between text-xs font-semibold text-amber-700">
                         <span>Remaining Balance</span>
                         <span>
-                          {formatCurrency(activeInvoice.remainingBalance, currency)}
+                          {formatCurrency(
+                            activeInvoice?.remainingBalance ??
+                              activeBillingSession?.remainingBalance ??
+                              0,
+                            currency
+                          )}
                         </span>
                       </div>
                     )}
@@ -759,25 +989,42 @@ export function PosPage() {
 
               {/* Action Buttons */}
               <div className="space-y-2 pt-2">
-                {!activeOrder ? (
-                  <Button
-                    className="w-full"
-                    disabled={draftItems.length === 0}
-                    loading={busy}
-                    onClick={handleCreatePosOrder}
-                  >
-                    {sendToKitchenOnCreate ? (
-                      <>
-                        <Send className="h-4 w-4" />
-                        Create Order &amp; Send to Kitchen
-                      </>
-                    ) : (
-                      <>
-                        <Utensils className="h-4 w-4" />
-                        Create POS Order
-                      </>
+                {!activeOrder || addingNewRound ? (
+                  <div className="space-y-2">
+                    <Button
+                      className="w-full"
+                      disabled={draftItems.length === 0}
+                      loading={busy}
+                      onClick={handleCreatePosOrder}
+                    >
+                      {sendToKitchenOnCreate ? (
+                        <>
+                          <Send className="h-4 w-4" />
+                          {addingNewRound
+                            ? 'Add Order Round & Send to Kitchen'
+                            : 'Create Order & Send to Kitchen'}
+                        </>
+                      ) : (
+                        <>
+                          <Utensils className="h-4 w-4" />
+                          {addingNewRound ? 'Add Order Round to Bill' : 'Create POS Order'}
+                        </>
+                      )}
+                    </Button>
+                    {addingNewRound && (
+                      <Button
+                        variant="secondary"
+                        className="w-full"
+                        onClick={() => {
+                          setAddingNewRound(false);
+                          setDraftItems([]);
+                          setItemsDirty(false);
+                        }}
+                      >
+                        Cancel &amp; Return to Combined Bill
+                      </Button>
                     )}
-                  </Button>
+                  </div>
                 ) : (
                   <>
                     {itemsDirty && (
@@ -803,7 +1050,9 @@ export function PosPage() {
                       </Button>
                       <Button
                         disabled={
-                          itemsDirty || activeInvoice?.paymentStatus === 'PAID'
+                          itemsDirty ||
+                          (activeInvoice?.paymentStatus || activeBillingSession?.paymentStatus) ===
+                            'PAID'
                         }
                         loading={busy}
                         onClick={() =>
@@ -813,7 +1062,7 @@ export function PosPage() {
                         }
                       >
                         <CreditCard className="h-4 w-4" />
-                        Collect Payment
+                        Collect Full Payment
                       </Button>
                     </div>
                   </>

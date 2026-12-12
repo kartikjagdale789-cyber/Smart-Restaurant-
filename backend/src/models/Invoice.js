@@ -10,6 +10,9 @@ export const INVOICE_PAYMENT_STATUSES = [
 
 const invoiceItemSchema = new mongoose.Schema(
   {
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+    orderNumber: { type: String, default: '' },
+    roundNumber: { type: Number, default: 1 },
     menuItemId: { type: mongoose.Schema.Types.ObjectId, ref: 'MenuItem', required: true },
     name: { type: String, required: true, trim: true },
     portionName: { type: String, default: 'Regular' },
@@ -36,6 +39,20 @@ const invoiceSchema = new mongoose.Schema(
       ref: 'Order',
       required: true,
       index: true,
+    },
+    billingSessionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'BillingSession',
+      default: null,
+      index: true,
+    },
+    orderIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Order' }],
+      default: [],
+    },
+    orderNumbers: {
+      type: [String],
+      default: [],
     },
     orderNumber: {
       type: String,
@@ -133,10 +150,20 @@ const invoiceSchema = new mongoose.Schema(
   }
 );
 
-// Prevent duplicate active invoices for the same order
+// Prevent duplicate active invoices for the same order or billing session
 invoiceSchema.index(
   { orderId: 1, status: 1 },
   { unique: true, partialFilterExpression: { status: 'active' } }
+);
+invoiceSchema.index(
+  { billingSessionId: 1, status: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: 'active',
+      billingSessionId: { $type: 'objectId' },
+    },
+  }
 );
 invoiceSchema.index({ restaurantId: 1, createdAt: -1 });
 

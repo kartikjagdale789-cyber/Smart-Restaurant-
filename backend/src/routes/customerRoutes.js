@@ -27,9 +27,11 @@ router.use(publicOrderingLimiter);
 router.get('/menu/:restaurantSlug/:qrToken', customerController.getCustomerMenu);
 router.post('/cart/validate', validateBody(validateCartSchema), customerController.validateCart);
 router.post('/orders', validateBody(createCustomerOrderSchema), customerController.placeOrder);
+router.get('/billing-session', customerController.getActiveBillingSession);
 router.get('/orders', customerController.listSessionOrders);
 router.get('/orders/:orderId', customerController.getCustomerOrder);
 router.post('/orders/:orderId/pay/razorpay-order', customerController.createCustomerRazorpayOrder);
+router.post('/orders/:orderId/pay/cancel-pending', customerController.cancelPendingCheckout);
 router.post(
   '/orders/:orderId/pay/razorpay-verify',
   validateBody(customerRazorpayVerifySchema),

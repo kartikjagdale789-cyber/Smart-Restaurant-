@@ -29,6 +29,12 @@ const paymentSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    billingSessionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'BillingSession',
+      default: null,
+      index: true,
+    },
     paymentReference: {
       type: String,
       required: true,

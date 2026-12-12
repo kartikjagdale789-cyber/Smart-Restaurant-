@@ -54,3 +54,16 @@ export const applyDiscount = asyncHandler(async (req, res) => {
     data: { order },
   });
 });
+
+export const applySessionDiscount = asyncHandler(async (req, res) => {
+  const billingSession = await posService.applyDiscountToBillingSession(
+    req.user,
+    req.params.sessionId,
+    req.body
+  );
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: 'Discount applied to combined table bill.',
+    data: { billingSession },
+  });
+});

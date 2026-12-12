@@ -10,6 +10,7 @@ import { AppError } from '../utils/AppError.js';
 import { round2 } from '../utils/billingCalculator.js';
 import { runWithOptionalTransaction } from '../utils/dbTransaction.js';
 import { assertSameTenant, resolveScopedRestaurantId } from '../utils/tenantScope.js';
+import { syncBillingSessionAfterInvoiceSettlement } from './billingSessionService.js';
 
 function generateRefundReference() {
   return `REF-${Date.now().toString().slice(-6)}-${crypto
@@ -141,6 +142,18 @@ export async function processRefund(actor, paymentId, { amount, reason }) {
       },
       opts
     );
+
+    if (invoice.billingSessionId) {
+      await syncBillingSessionAfterInvoiceSettlement({
+        billingSessionId: invoice.billingSessionId,
+        invoice: updatedInvoice,
+        amountPaid: updatedInvoice.amountPaid,
+        remainingBalance: updatedInvoice.remainingBalance,
+        refundedAmount: newInvoiceRefunded,
+        paymentStatus: nextInvoiceStatus,
+        opts,
+      });
+    }
 
     const [refund] = await Refund.create(
       [

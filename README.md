@@ -1,4 +1,4 @@
-# RestaurantOS — Phases 1, 2, 3 & 4
+# RestaurantOS — Phases 1–5
 
 RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Application built with the MERN stack (**MongoDB, Express.js, React.js, Node.js, Socket.IO**) and **Tailwind CSS**.
 
@@ -19,10 +19,18 @@ RestaurantOS is a modern, multi-tenant-ready Restaurant Management Web Applicati
   - **Kitchen Display System (KDS)** (`/kds`): Full-screen dark touch display with live clock, server-timestamped elapsed timers, priority indicators, delay alerts, sound toggle, and station-locked access
   - **Real-Time Socket.IO Sync & Notifications**: Authenticated restaurant/station/session rooms, live customer tracking updates, reconnection resync, and persistent notification center
 - **Phase 4 (POS, Billing, Invoices, Payments, Refunds & Sales Reports)**:
-  - **POS Terminal** (`/pos/terminal`): Table-linked and Walk-In orders, item add/edit/remove, Manager/Owner discounts, configurable CGST/SGST & Service Charge, bill rounding, and server-calculated totals
-  - **Immutable GST Invoices** (`/pos/invoices`): Unique invoice numbers, preserved restaurant & item snapshots, PDF download (`jsPDF`), and receipt print layout
+  - **POS Terminal** (`/pos/terminal`): Table-linked and Walk-In orders, combined single active table bills (`BillingSession`) across all "Order More Dishes" rounds, Manager/Owner discounts, configurable CGST/SGST & Service Charge, bill rounding, and server-calculated totals
+  - **Immutable GST Invoices** (`/pos/invoices`): Unique invoice numbers, preserved restaurant & item snapshots across combined order rounds, PDF download (`jsPDF`), and receipt print layout
   - **Multi-Method Payments & Refunds** (`/pos/transactions`): Cash, UPI, Card, Split Payments, Partial Payments with balance tracking, Razorpay gateway + HMAC signature/webhook verification, idempotency protection, and audited full/partial Refunds
+  - **Customer Split Bill Calculator**: Equal 2/3/4/5+ friend share calculator with single full-bill checkout on `/menu/:restaurantSlug/table/:qrToken/order/:orderId`
   - **Sales & Billing Dashboard** (`/pos/reports`): Live revenue KPIs, payment method breakdown, daily sales vs refunds Recharts charts, date filters, CSV export, and billing audit logs
+- **Phase 5 (Inventory, Recipes, Auto Stock Deduction, Suppliers, Employees & Reservations)**:
+  - **Inventory Management** (`/admin/inventory`): Ingredients, atomic Stock In / Stock Out / Adjustment / Wastage, low-stock & out-of-stock alerts, stock valuation, and filterable movement history
+  - **Recipe Management** (`/admin/recipes`): Menu-item-linked recipes, compatible unit conversion (`kg`/`gram`, `litre`/`ml`, `piece`, `packet`), estimated ingredient costing, and unconfigured dish tracking
+  - **Automatic Stock Deduction**: Idempotent order-confirmation deduction with multi-dish ingredient aggregation, missing-recipe warnings, configurable insufficient-stock policy (`block` / `allow_shortage`), and cancellation stock reversal (`StockConsumption`)
+  - **Supplier & Purchase Management** (`/admin/suppliers`): Vendor directory, linked ingredients, and idempotent purchase invoice recording synced atomically to inventory
+  - **Employee, Attendance & Shift Management** (`/admin/employees`, `/admin/attendance`, `/admin/shifts`): Linked `User` + `EmployeeProfile`, duplicate-safe daily check-in/out, conflict-free shift scheduling, waiter-table & kitchen-station assignments, and operational activity logs
+  - **Table Reservation Management** (`/admin/reservations`): Timezone-aware booking calendar, capacity validation, overlapping reservation prevention, and safe table status integration
 
 ---
 
@@ -194,7 +202,7 @@ Open `http://localhost:5173` in your browser.
 
 ## Testing
 
-Run the Phase 1 & Phase 2 backend integration suites (covers auth, RBAC, tenant isolation, categories, menu items, portions, allergens, offers, tables, QR token security, cart price protection, table session isolation, and order creation):
+Run the Phase 1–5 backend integration suites (covering auth, RBAC, tenant isolation, menu/QR/ordering, staff/KDS/Socket.IO, POS/GST/payments/refunds, and Phase 5 inventory/recipes/auto-deduction/suppliers/employees/reservations/concurrency):
 
 ```bash
 cd restaurant-management/backend

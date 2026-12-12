@@ -80,6 +80,22 @@ export const customerService = {
     return data.data.order;
   },
 
+  async getOrderWithBilling(restaurantSlug, qrToken, orderId) {
+    const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
+    const { data } = await customerApi.get(`/customer/orders/${orderId}`, {
+      headers: sessionToken ? { 'x-table-session': sessionToken } : {},
+    });
+    return data.data;
+  },
+
+  async getActiveBillingSession(restaurantSlug, qrToken) {
+    const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
+    const { data } = await customerApi.get('/customer/billing-session', {
+      headers: sessionToken ? { 'x-table-session': sessionToken } : {},
+    });
+    return data.data;
+  },
+
   async listSessionOrders(restaurantSlug, qrToken) {
     const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
     const { data } = await customerApi.get('/customer/orders', {
@@ -92,6 +108,16 @@ export const customerService = {
     const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
     const { data } = await customerApi.post(
       `/customer/orders/${orderId}/pay/razorpay-order`,
+      {},
+      { headers: sessionToken ? { 'x-table-session': sessionToken } : {} }
+    );
+    return data.data;
+  },
+
+  async cancelPendingCheckout(restaurantSlug, qrToken, orderId) {
+    const sessionToken = getStoredTableSession(restaurantSlug, qrToken);
+    const { data } = await customerApi.post(
+      `/customer/orders/${orderId}/pay/cancel-pending`,
       {},
       { headers: sessionToken ? { 'x-table-session': sessionToken } : {} }
     );

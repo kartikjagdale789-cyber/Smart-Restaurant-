@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { BillingAuditLog } from '../models/BillingAuditLog.js';
+import { BillingSession } from '../models/BillingSession.js';
 import { Category } from '../models/Category.js';
 import { Invoice } from '../models/Invoice.js';
 import { MenuItem } from '../models/MenuItem.js';
@@ -10,7 +11,14 @@ import { AppError } from '../utils/AppError.js';
 import { calculateBillTotals, round2 } from '../utils/billingCalculator.js';
 import { resolveMenuItemsFromDb } from '../utils/menuItemPricing.js';
 import { assertSameTenant, resolveScopedRestaurantId } from '../utils/tenantScope.js';
+import {
+  attachOrderToBillingSession,
+  buildCombinedItemsFromOrders,
+  findOrCreateActiveBillingSession,
+  recalculateBillingSession,
+} from './billingSessionService.js';
 import { sendOrderToKitchen } from './staffOrderService.js';
+import { deductStockForOrder } from './stockDeductionService.js';
 
 function generateOrderNumber() {
   const now = new Date();
@@ -24,25 +32,32 @@ function generateOrderNumber() {
 export async function getPosWorkspace(actor, query = {}) {
   const restaurantId = resolveScopedRestaurantId(actor, query.restaurantId);
 
-  const [restaurant, tables, categories, rawItems, openOrders] = await Promise.all([
-    Restaurant.findById(restaurantId),
-    RestaurantTable.find({ restaurantId }).sort({ section: 1, tableNumber: 1 }),
-    Category.find({ restaurantId, isActive: true }).sort({ displayOrder: 1, createdAt: 1 }),
-    MenuItem.find({
-      restaurantId,
-      'availability.status': 'available',
-      'availability.isAvailable': true,
-    })
-      .populate('categoryId', 'name isActive')
-      .sort({ isFeatured: -1, name: 1 }),
-    Order.find({
-      restaurantId,
-      orderStatus: { $nin: ['rejected', 'cancelled'] },
-      paymentStatus: { $nin: ['paid', 'PAID', 'refunded', 'REFUNDED'] },
-    })
-      .populate('invoiceId')
-      .sort({ createdAt: -1 }),
-  ]);
+  const [restaurant, tables, categories, rawItems, openOrders, openBillingSessions] =
+    await Promise.all([
+      Restaurant.findById(restaurantId),
+      RestaurantTable.find({ restaurantId }).sort({ section: 1, tableNumber: 1 }),
+      Category.find({ restaurantId, isActive: true }).sort({ displayOrder: 1, createdAt: 1 }),
+      MenuItem.find({
+        restaurantId,
+        'availability.status': 'available',
+        'availability.isAvailable': true,
+      })
+        .populate('categoryId', 'name isActive')
+        .sort({ isFeatured: -1, name: 1 }),
+      Order.find({
+        restaurantId,
+        orderStatus: { $nin: ['rejected', 'cancelled'] },
+        paymentStatus: { $nin: ['paid', 'PAID', 'refunded', 'REFUNDED'] },
+      })
+        .populate('invoiceId')
+        .sort({ createdAt: -1 }),
+      BillingSession.find({
+        restaurantId,
+        sessionStatus: { $in: ['OPEN', 'PAYMENT_PENDING'] },
+      })
+        .populate('invoiceId')
+        .sort({ openedAt: -1 }),
+    ]);
 
   const activeCategoryIds = new Set(categories.map((c) => c._id.toString()));
   const now = new Date();
@@ -54,6 +69,35 @@ export async function getPosWorkspace(actor, query = {}) {
         item.isCurrentlyOrderable(now)
     )
     .map((item) => item.toJSON());
+
+  const openOrderById = new Map(openOrders.map((o) => [o._id.toString(), o]));
+  const sessionByTable = new Map();
+  const enrichedSessions = [];
+
+  for (const bs of openBillingSessions) {
+    const linkedOrders = (bs.orderIds || [])
+      .map((id) => openOrderById.get(id.toString()))
+      .filter(Boolean)
+      .sort((a, b) => (a.roundNumber || 1) - (b.roundNumber || 1));
+
+    if (linkedOrders.length === 0) continue;
+
+    const allItems = buildCombinedItemsFromOrders(linkedOrders);
+    const bsObj = {
+      ...bs.toJSON(),
+      orders: linkedOrders,
+      allItems,
+      orderNumbers: linkedOrders.map((o) => o.orderNumber),
+    };
+    enrichedSessions.push(bsObj);
+
+    if (bs.tableId) {
+      const tid = bs.tableId.toString();
+      if (!sessionByTable.has(tid)) {
+        sessionByTable.set(tid, bsObj);
+      }
+    }
+  }
 
   const orderByTable = new Map();
   const walkInOrders = [];
@@ -69,13 +113,23 @@ export async function getPosWorkspace(actor, query = {}) {
   }
 
   const enrichedTables = tables.map((t) => {
-    const activeOrder = orderByTable.get(t._id.toString()) || null;
-    const billingStatus = !activeOrder
+    const tid = t._id.toString();
+    const activeBillingSession = sessionByTable.get(tid) || null;
+    const activeOrder =
+      activeBillingSession?.orders?.[activeBillingSession.orders.length - 1] ||
+      orderByTable.get(tid) ||
+      null;
+    const billingStatus = activeBillingSession
+      ? activeBillingSession.invoiceId?.paymentStatus ||
+        activeBillingSession.paymentStatus ||
+        'UNPAID'
+      : !activeOrder
       ? 'no_order'
       : activeOrder.invoiceId?.paymentStatus || activeOrder.paymentStatus || 'UNPAID';
     return {
       ...t.toJSON(),
       activeOrder,
+      activeBillingSession,
       billingStatus,
     };
   });
@@ -83,6 +137,7 @@ export async function getPosWorkspace(actor, query = {}) {
   return {
     restaurant,
     tables: enrichedTables,
+    billingSessions: enrichedSessions,
     walkInOrders,
     openOrders,
     categories,
@@ -139,11 +194,18 @@ export async function createPosOrder(actor, payload) {
     settings: restaurant.settings,
   });
 
+  const billingSession = await findOrCreateActiveBillingSession({
+    restaurantId,
+    table,
+    tableSessionId: null,
+  });
+
   const order = await Order.create({
     restaurantId,
     tableId: table ? table._id : null,
     tableNumber: table ? table.tableNumber : 'Walk-In',
     tableSessionId: null,
+    billingSessionId: billingSession._id,
     orderSource: 'pos',
     createdBy: actor._id,
     orderNumber: generateOrderNumber(),
@@ -163,6 +225,23 @@ export async function createPosOrder(actor, payload) {
     paymentStatus: 'UNPAID',
     specialInstructions: payload.specialInstructions || '',
   });
+
+  try {
+    await deductStockForOrder({
+      restaurantId,
+      order,
+      actor,
+      triggerEvent: 'POS_ORDER_CREATED',
+    });
+  } catch (err) {
+    await Order.deleteOne({ _id: order._id }).catch(() => {});
+    if (billingSession.orderIds.length === 0) {
+      await BillingSession.deleteOne({ _id: billingSession._id }).catch(() => {});
+    }
+    throw err;
+  }
+
+  await attachOrderToBillingSession({ billingSession, order, restaurant });
 
   if (table && ['available', 'reserved'].includes(table.status)) {
     await RestaurantTable.findByIdAndUpdate(table._id, { $set: { status: 'occupied' } });
@@ -275,8 +354,13 @@ export async function updatePosOrderItems(actor, orderId, payload) {
     order.specialInstructions = payload.specialInstructions;
   }
 
-  await syncUnpaidInvoiceFromOrder(order, restaurant);
-  await order.save();
+  if (order.billingSessionId) {
+    await order.save();
+    await recalculateBillingSession(order.billingSessionId, restaurant);
+  } else {
+    await syncUnpaidInvoiceFromOrder(order, restaurant);
+    await order.save();
+  }
 
   await BillingAuditLog.create({
     restaurantId: order.restaurantId,
@@ -332,8 +416,20 @@ export async function applyDiscountToOrder(actor, orderId, { discountType, disco
   order.serviceCharge = bill.serviceChargeAmount;
   order.totalAmount = bill.grandTotal;
 
-  await syncUnpaidInvoiceFromOrder(order, restaurant);
-  await order.save();
+  if (order.billingSessionId) {
+    await order.save();
+    await BillingSession.findByIdAndUpdate(order.billingSessionId, {
+      $set: {
+        manualDiscountType: discountType,
+        manualDiscountValue: Number(discountValue || 0),
+        discountReason: reason || '',
+      },
+    });
+    await recalculateBillingSession(order.billingSessionId, restaurant);
+  } else {
+    await syncUnpaidInvoiceFromOrder(order, restaurant);
+    await order.save();
+  }
 
   await BillingAuditLog.create({
     restaurantId: order.restaurantId,
@@ -351,4 +447,56 @@ export async function applyDiscountToOrder(actor, orderId, { discountType, disco
   });
 
   return Order.findById(order._id).populate('invoiceId');
+}
+
+export async function applyDiscountToBillingSession(
+  actor,
+  billingSessionId,
+  { discountType, discountValue, reason }
+) {
+  const session = await BillingSession.findById(billingSessionId);
+  if (!session) {
+    throw new AppError('Billing session not found.', 404);
+  }
+  assertSameTenant(actor, session.restaurantId);
+
+  if (session.paidAmount > 0 || session.sessionStatus === 'PAID') {
+    throw new AppError(
+      'Cannot modify discount after a payment has already been recorded.',
+      400
+    );
+  }
+
+  if (discountType === 'percentage' && discountValue > 100) {
+    throw new AppError('Percentage discount cannot exceed 100%.', 400);
+  }
+  if (discountType === 'fixed' && discountValue > session.subtotal) {
+    throw new AppError('Discount amount cannot exceed combined subtotal.', 400);
+  }
+
+  session.manualDiscountType = discountType;
+  session.manualDiscountValue = Number(discountValue || 0);
+  session.discountReason = reason || '';
+  await session.save();
+
+  const restaurant = await Restaurant.findById(session.restaurantId);
+  const updated = await recalculateBillingSession(session._id, restaurant);
+
+  await BillingAuditLog.create({
+    restaurantId: session.restaurantId,
+    actorId: actor._id,
+    actorRole: actor.role,
+    action: 'DISCOUNT_APPLIED',
+    orderId: session.orderIds?.[0] || null,
+    invoiceId: session.invoiceId || null,
+    details: {
+      billingSessionId: session._id,
+      discountType,
+      discountValue,
+      appliedDiscount: updated.discount,
+      reason: updated.discountReason,
+    },
+  });
+
+  return updated;
 }

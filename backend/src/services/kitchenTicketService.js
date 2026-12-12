@@ -9,7 +9,9 @@ import {
 } from '../sockets/realtimeEvents.js';
 import { AppError } from '../utils/AppError.js';
 import { assertSameTenant, resolveScopedRestaurantId } from '../utils/tenantScope.js';
+import { recalculateBillingSession } from './billingSessionService.js';
 import { createNotification } from './notificationService.js';
+import { reverseStockForOrder } from './stockDeductionService.js';
 
 /**
  * Server-side delay detection using authoritative `startedAt` and `estimatedPreparationTime`.
@@ -169,6 +171,19 @@ export async function syncOrderStatusFromTickets(orderId) {
         order: populatedOrder,
       });
       emitCustomerOrderEvent(populatedOrder, 'order:ready');
+    } else if (order.orderStatus === 'cancelled') {
+      await reverseStockForOrder({
+        restaurantId: order.restaurantId,
+        order,
+        reason: 'All kitchen tickets cancelled',
+      });
+      if (order.billingSessionId) {
+        await recalculateBillingSession(order.billingSessionId);
+      }
+      emitStaffEvent(order.restaurantId, 'staff:order-rejected', {
+        order: populatedOrder,
+      });
+      emitCustomerOrderEvent(populatedOrder, 'order:rejected');
     }
   }
 

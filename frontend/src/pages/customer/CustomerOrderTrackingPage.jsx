@@ -53,6 +53,9 @@ export function CustomerOrderTrackingPage() {
   const toast = useToast();
 
   const [order, setOrder] = useState(null);
+  const [billingSession, setBillingSession] = useState(null);
+  const [sessionOrders, setSessionOrders] = useState([]);
+  const [allItems, setAllItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -64,8 +67,15 @@ export function CustomerOrderTrackingPage() {
       else setLoading(true);
       setError('');
       try {
-        const data = await customerService.getOrder(restaurantSlug, qrToken, orderId);
-        setOrder(data);
+        const data = await customerService.getOrderWithBilling(
+          restaurantSlug,
+          qrToken,
+          orderId
+        );
+        setOrder(data.order);
+        setBillingSession(data.billingSession || null);
+        setSessionOrders(data.sessionOrders || (data.order ? [data.order] : []));
+        setAllItems(data.allItems || data.order?.items || []);
       } catch (err) {
         setError(extractApiError(err, 'Unable to load order details.'));
       } finally {
@@ -94,16 +104,16 @@ export function CustomerOrderTrackingPage() {
     const onDisconnect = () => setSocketConnected(false);
 
     const handleOrderUpdate = (eventName) => (payload) => {
-      if (!payload || payload.orderId !== orderId) return;
-      if (payload.order) {
-        setOrder((prev) => ({
-          ...(prev || {}),
-          ...payload.order,
-          restaurantId: prev?.restaurantId || payload.order.restaurantId,
-        }));
-      } else {
+      if (!payload) return;
+      if (eventName === 'billing:session-updated') {
         loadOrder(true);
+        return;
       }
+      if (payload.orderId && payload.orderId !== orderId) {
+        loadOrder(true);
+        return;
+      }
+      loadOrder(true);
 
       if (eventName === 'order:ready') {
         playAlertChime('urgent');
@@ -129,6 +139,7 @@ export function CustomerOrderTrackingPage() {
       'order:ready',
       'order:served',
       'order:paid',
+      'billing:session-updated',
     ];
 
     socket.on('connect', onConnect);
@@ -310,88 +321,200 @@ export function CustomerOrderTrackingPage() {
           )}
         </div>
 
-        {/* Ordered Items Card */}
+        {/* A. ALL ORDERED ITEMS + C. COMBINED BILL SUMMARY */}
         <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-slate-900">Ordered Items</h2>
-            <Badge variant="slate">Payment: {order.paymentStatus}</Badge>
-          </div>
-
-          <div className="divide-y divide-slate-100">
-            {order.items.map((item) => (
-              <div key={item._id} className="flex items-start justify-between gap-3 py-3 first:pt-0">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-semibold text-slate-900">
-                      {item.quantity}x {item.name}
-                    </p>
-                    <Badge
-                      variant={
-                        item.prepStatus === 'ready' || item.prepStatus === 'served'
-                          ? 'emerald'
-                          : item.prepStatus === 'preparing'
-                          ? 'indigo'
-                          : 'slate'
-                      }
-                    >
-                      {item.prepStatus}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    {item.portionName}
-                    {item.spiceLevel ? ` · ${item.spiceLevel}` : ''}
-                  </p>
-                  {item.customizations?.length > 0 && (
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {item.customizations
-                        .map(
-                          (c) =>
-                            `${c.groupName}: ${c.selectedOptions
-                              .map((o) => o.label)
-                              .join(', ')}`
-                        )
-                        .join(' · ')}
-                    </p>
-                  )}
-                  {item.specialInstructions && (
-                    <p className="mt-0.5 text-xs italic text-amber-700">
-                      Note: {item.specialInstructions}
-                    </p>
-                  )}
-                </div>
-                <p className="text-sm font-bold text-slate-900">
-                  {formatCurrency(item.lineTotal, currency)}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                All Ordered Items ({allItems.reduce((sum, i) => sum + Number(i.quantity || 0), 0)})
+              </h2>
+              {billingSession && (
+                <p className="text-xs text-slate-500">
+                  Billing Session #{billingSession.sessionNumber} · Table {order.tableNumber}
                 </p>
-              </div>
-            ))}
+              )}
+            </div>
+            <Badge
+              variant={
+                (billingSession?.paymentStatus || order.paymentStatus) === 'PAID'
+                  ? 'emerald'
+                  : 'amber'
+              }
+            >
+              Payment: {billingSession?.paymentStatus || order.paymentStatus}
+            </Badge>
           </div>
 
-          {order.specialInstructions && (
-            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-              <span className="font-semibold">Order Note:</span> {order.specialInstructions}
+          {allItems.length === 0 ? (
+            <p className="text-xs text-slate-500">No active dishes in this bill.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {allItems.map((item, idx) => (
+                <div
+                  key={`${item._id || item.menuItemId}-${idx}`}
+                  className="flex items-start justify-between gap-3 py-3 first:pt-0"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {item.quantity}x {item.name}
+                      </p>
+                      <Badge
+                        variant={
+                          item.prepStatus === 'ready' || item.prepStatus === 'served'
+                            ? 'emerald'
+                            : item.prepStatus === 'preparing'
+                            ? 'indigo'
+                            : 'slate'
+                        }
+                      >
+                        {item.prepStatus || item.orderStatus}
+                      </Badge>
+                      {item.orderNumber && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                          {item.orderNumber} · Round {item.roundNumber || 1}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {item.portionName}
+                      {item.spiceLevel ? ` · ${item.spiceLevel}` : ''} ·{' '}
+                      {formatCurrency(item.unitPrice, currency)} each
+                      {item.orderedAt ? ` · ${formatDateTime(item.orderedAt)}` : ''}
+                    </p>
+                    {item.customizations?.length > 0 && (
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {item.customizations
+                          .map(
+                            (c) =>
+                              `${c.groupName}: ${c.selectedOptions
+                                .map((o) => o.label)
+                                .join(', ')}`
+                          )
+                          .join(' · ')}
+                      </p>
+                    )}
+                    {item.specialInstructions && (
+                      <p className="mt-0.5 text-xs italic text-amber-700">
+                        Note: {item.specialInstructions}
+                      </p>
+                    )}
+                  </div>
+                  <p className="text-sm font-bold text-slate-900">
+                    {formatCurrency(item.lineTotal, currency)}
+                  </p>
+                </div>
+              ))}
             </div>
           )}
 
+          {/* B. ORDER HISTORY (Individual Order Rounds) */}
+          {sessionOrders.length > 0 && (
+            <div className="space-y-2 border-t border-slate-100 pt-4">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Order Rounds ({sessionOrders.length})
+              </h3>
+              <div className="space-y-2">
+                {sessionOrders.map((ord, idx) => (
+                  <Link
+                    key={ord._id}
+                    to={`/menu/${restaurantSlug}/table/${qrToken}/order/${ord._id}`}
+                    className={`flex items-center justify-between rounded-xl border p-3 text-xs transition-colors ${
+                      ord._id === order._id
+                        ? 'border-indigo-300 bg-indigo-50/50'
+                        : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {ord.orderNumber} — {idx === 0 ? 'First order' : 'Additional order'} (Round{' '}
+                        {ord.roundNumber || idx + 1})
+                      </p>
+                      <p className="text-slate-500">
+                        {ord.items?.reduce((s, i) => s + Number(i.quantity || 0), 0) || 0} item(s) ·{' '}
+                        {formatDateTime(ord.createdAt)}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <Badge
+                        variant={
+                          ['rejected', 'cancelled'].includes(ord.orderStatus)
+                            ? 'rose'
+                            : ord.orderStatus === 'ready' || ord.orderStatus === 'served'
+                            ? 'emerald'
+                            : 'indigo'
+                        }
+                      >
+                        {STATUS_LABELS[ord.orderStatus] || ord.orderStatus}
+                      </Badge>
+                      <p className="mt-1 font-bold text-slate-800">
+                        {formatCurrency(ord.subtotal, currency)}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* C. COMBINED BILL SUMMARY */}
           <div className="space-y-1.5 border-t border-slate-100 pt-3 text-sm">
             <div className="flex justify-between text-slate-600">
-              <span>Subtotal</span>
-              <span>{formatCurrency(order.subtotal, currency)}</span>
+              <span>
+                Combined Subtotal (
+                {allItems.reduce((sum, i) => sum + Number(i.quantity || 0), 0)} items)
+              </span>
+              <span>
+                {formatCurrency(
+                  billingSession ? billingSession.subtotal : order.subtotal,
+                  currency
+                )}
+              </span>
             </div>
-            {order.discount > 0 && (
-              <div className="flex justify-between text-emerald-600 font-medium">
+            {(billingSession ? billingSession.discount : order.discount) > 0 && (
+              <div className="flex justify-between font-medium text-emerald-600">
                 <span>Discount</span>
-                <span>-{formatCurrency(order.discount, currency)}</span>
+                <span>
+                  -
+                  {formatCurrency(
+                    billingSession ? billingSession.discount : order.discount,
+                    currency
+                  )}
+                </span>
               </div>
             )}
-            {order.tax > 0 && (
+            {(billingSession ? billingSession.taxAmount : order.tax) > 0 && (
               <div className="flex justify-between text-slate-600">
-                <span>Tax ({order.taxRate}%)</span>
-                <span>{formatCurrency(order.tax, currency)}</span>
+                <span>
+                  GST / Tax ({billingSession ? billingSession.taxRate : order.taxRate}%)
+                </span>
+                <span>
+                  {formatCurrency(
+                    billingSession ? billingSession.taxAmount : order.tax,
+                    currency
+                  )}
+                </span>
+              </div>
+            )}
+            {(billingSession ? billingSession.serviceChargeAmount : order.serviceCharge) > 0 && (
+              <div className="flex justify-between text-slate-600">
+                <span>Service Charge</span>
+                <span>
+                  {formatCurrency(
+                    billingSession ? billingSession.serviceChargeAmount : order.serviceCharge,
+                    currency
+                  )}
+                </span>
               </div>
             )}
             <div className="flex justify-between border-t border-slate-100 pt-2 text-base font-bold text-slate-900">
-              <span>Total Amount</span>
-              <span>{formatCurrency(order.totalAmount, currency)}</span>
+              <span>Final Combined Total</span>
+              <span>
+                {formatCurrency(
+                  billingSession ? billingSession.grandTotal : order.totalAmount,
+                  currency
+                )}
+              </span>
             </div>
           </div>
 
@@ -408,10 +531,10 @@ export function CustomerOrderTrackingPage() {
           restaurantSlug={restaurantSlug}
           qrToken={qrToken}
           order={order}
+          billingSession={billingSession}
           currency={currency}
-          onPaymentCompleted={(updatedOrder) => {
-            if (updatedOrder) setOrder(updatedOrder);
-            else loadOrder(true);
+          onPaymentCompleted={() => {
+            loadOrder(true);
           }}
         />
       </div>

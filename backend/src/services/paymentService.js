@@ -2,13 +2,20 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { BillingAuditLog } from '../models/BillingAuditLog.js';
+import { BillingSession } from '../models/BillingSession.js';
 import { Invoice } from '../models/Invoice.js';
 import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
+import {
+  emitBillingSessionEvent,
+  emitCustomerOrderEvent,
+  emitStaffEvent,
+} from '../sockets/realtimeEvents.js';
 import { AppError } from '../utils/AppError.js';
 import { round2 } from '../utils/billingCalculator.js';
 import { runWithOptionalTransaction } from '../utils/dbTransaction.js';
 import { assertSameTenant, resolveScopedRestaurantId } from '../utils/tenantScope.js';
+import { syncBillingSessionAfterInvoiceSettlement } from './billingSessionService.js';
 
 function generatePaymentReference(prefix = 'PAY') {
   const rand = crypto.randomBytes(4).toString('hex').toUpperCase();
@@ -111,6 +118,7 @@ async function applyPaymentLegsToInvoice({
         restaurantId: updatedInvoice.restaurantId,
         invoiceId: updatedInvoice._id,
         orderId: updatedInvoice.orderId,
+        billingSessionId: updatedInvoice.billingSessionId || null,
         paymentReference: generatePaymentReference(),
         splitGroupId,
         method: leg.method,
@@ -146,6 +154,19 @@ async function applyPaymentLegsToInvoice({
       opts
     );
 
+    let updatedBillingSession = null;
+    if (updatedInvoice.billingSessionId) {
+      updatedBillingSession = await syncBillingSessionAfterInvoiceSettlement({
+        billingSessionId: updatedInvoice.billingSessionId,
+        invoice: updatedInvoice,
+        amountPaid: newAmountPaid,
+        remainingBalance: finalRemaining,
+        refundedAmount: updatedInvoice.refundedAmount || 0,
+        paymentStatus: nextPaymentStatus,
+        opts,
+      });
+    }
+
     await BillingAuditLog.create(
       [
         {
@@ -157,6 +178,7 @@ async function applyPaymentLegsToInvoice({
           invoiceId: updatedInvoice._id,
           paymentId: createdPayments[0]?._id || null,
           details: {
+            billingSessionId: updatedInvoice.billingSessionId || null,
             totalPayAmount,
             methods: legs.map((l) => ({ method: l.method, amount: l.amount })),
             paymentStatus: nextPaymentStatus,
@@ -166,9 +188,26 @@ async function applyPaymentLegsToInvoice({
       opts
     );
 
+    if (updatedBillingSession) {
+      emitBillingSessionEvent(updatedBillingSession);
+      if (nextPaymentStatus === 'PAID') {
+        const primaryOrder = await Order.findById(updatedInvoice.orderId, null, opts);
+        if (primaryOrder) {
+          emitStaffEvent(updatedInvoice.restaurantId, 'staff:order-paid', {
+            order: primaryOrder,
+            billingSession: updatedBillingSession,
+          });
+          emitCustomerOrderEvent(primaryOrder, 'order:paid', {
+            billingSession: updatedBillingSession,
+          });
+        }
+      }
+    }
+
     return {
       invoice: updatedInvoice,
       payments: createdPayments,
+      billingSession: updatedBillingSession,
       idempotentReplay: false,
     };
   });

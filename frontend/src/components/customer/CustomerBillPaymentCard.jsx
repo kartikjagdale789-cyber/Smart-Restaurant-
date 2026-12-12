@@ -17,6 +17,7 @@ export function CustomerBillPaymentCard({
   restaurantSlug,
   qrToken,
   order,
+  billingSession = null,
   currency = 'INR',
   onPaymentCompleted,
 }) {
@@ -26,12 +27,21 @@ export function CustomerBillPaymentCard({
   const [submitting, setSubmitting] = useState(false);
   const [gatewayNotice, setGatewayNotice] = useState('');
 
-  if (!order || ['rejected', 'cancelled'].includes(order.orderStatus)) {
+  if (!order && !billingSession) {
+    return null;
+  }
+  if (order && ['rejected', 'cancelled'].includes(order.orderStatus) && !billingSession) {
     return null;
   }
 
-  const normalizedPayStatus = String(order.paymentStatus || '').toUpperCase();
-  const isPaid = normalizedPayStatus === 'PAID';
+  const normalizedPayStatus = String(
+    billingSession?.paymentStatus || order?.paymentStatus || ''
+  ).toUpperCase();
+  const isPaid =
+    normalizedPayStatus === 'PAID' || billingSession?.sessionStatus === 'PAID';
+  const totalBill = Number(
+    billingSession ? billingSession.grandTotal : order?.totalAmount || 0
+  );
 
   if (isPaid) {
     return (
@@ -45,8 +55,12 @@ export function CustomerBillPaymentCard({
               Bill Paid in Full
             </h3>
             <p className="text-xs text-emerald-800">
-              Complete payment of {formatCurrency(order.totalAmount, currency)} has been
-              received for Order {order.orderNumber}.
+              Complete payment of {formatCurrency(totalBill, currency)} has been
+              received for{' '}
+              {billingSession
+                ? `Billing Session ${billingSession.sessionNumber}`
+                : `Order ${order?.orderNumber}`}
+              .
             </p>
           </div>
         </div>
@@ -54,7 +68,10 @@ export function CustomerBillPaymentCard({
     );
   }
 
-  const totalBill = Number(order.totalAmount || 0);
+  if (totalBill <= 0) {
+    return null;
+  }
+
   const safePeople = Math.max(2, Number(peopleCount) || 2);
   const perPersonAmount = Math.round((totalBill / safePeople) * 100) / 100;
 
@@ -84,7 +101,9 @@ export function CustomerBillPaymentCard({
         amount: rpOrder.amountInSubunits,
         currency: rpOrder.currency,
         name: order.restaurantId?.name || 'RestaurantOS',
-        description: `Full Bill · Order ${order.orderNumber}`,
+        description: billingSession
+          ? `Full Combined Bill · ${billingSession.sessionNumber}`
+          : `Full Bill · Order ${order.orderNumber}`,
         order_id: rpOrder.gatewayOrderId,
         handler: async (response) => {
           try {
@@ -99,7 +118,7 @@ export function CustomerBillPaymentCard({
               }
             );
             toast.success('Full bill paid successfully!', 'Payment Confirmed');
-            onPaymentCompleted?.(verified.order);
+            onPaymentCompleted?.(verified);
           } catch (verifyErr) {
             setGatewayNotice(
               extractApiError(verifyErr, 'Payment signature verification failed.')
@@ -109,7 +128,10 @@ export function CustomerBillPaymentCard({
           }
         },
         modal: {
-          ondismiss: () => setSubmitting(false),
+          ondismiss: () => {
+            customerService.cancelPendingCheckout(restaurantSlug, qrToken, order._id).catch(() => {});
+            setSubmitting(false);
+          },
         },
       });
       rzp.open();

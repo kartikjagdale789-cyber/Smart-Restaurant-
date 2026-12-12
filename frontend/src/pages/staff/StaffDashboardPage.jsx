@@ -142,7 +142,10 @@ export function StaffDashboardPage({ filterMode = 'overview' }) {
   const handleAccept = async (orderId) => {
     setBusyOrderId(orderId);
     try {
-      await staffOrderService.acceptOrder(orderId);
+      const accepted = await staffOrderService.acceptOrder(orderId);
+      if (accepted?._stockWarnings?.length > 0) {
+        toast.info(accepted._stockWarnings[0], 'Stock Notice');
+      }
       toast.success('Order accepted. Click SEND TO KITCHEN to route dishes.', 'Accepted');
       await loadOrders();
     } catch (err) {

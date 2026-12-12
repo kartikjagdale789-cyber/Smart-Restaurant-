@@ -59,6 +59,17 @@ const restaurantSettingsSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    insufficientStockPolicy: {
+      type: String,
+      enum: ['block', 'allow_shortage'],
+      default: 'block',
+    },
+    reservationSlotMinutes: {
+      type: Number,
+      default: 90,
+      min: 30,
+      max: 360,
+    },
   },
   { _id: false }
 );

@@ -12,6 +12,8 @@ import { assertSameTenant, resolveScopedRestaurantId } from '../utils/tenantScop
 import { ensureDefaultStations } from './kitchenStationService.js';
 import { checkAndFlagDelayedTickets } from './kitchenTicketService.js';
 import { createNotification } from './notificationService.js';
+import { recalculateBillingSession } from './billingSessionService.js';
+import { deductStockForOrder, reverseStockForOrder } from './stockDeductionService.js';
 
 /**
  * Lists restaurant orders for staff dashboard with live overview KPIs and station ticket progress.
@@ -124,7 +126,7 @@ export async function getStaffOrderById(actor, orderId) {
 /**
  * Staff accepts a pending QR order before forwarding it to the kitchen.
  */
-export async function acceptOrder(actor, orderId) {
+export async function acceptOrder(actor, orderId, meta = {}) {
   const existing = await Order.findById(orderId);
   if (!existing) {
     throw new AppError('Order not found.', 404);
@@ -132,6 +134,12 @@ export async function acceptOrder(actor, orderId) {
   assertSameTenant(actor, existing.restaurantId);
 
   if (existing.staffApprovalStatus === 'accepted') {
+    await deductStockForOrder({
+      restaurantId: existing.restaurantId,
+      order: existing,
+      actor,
+      triggerEvent: 'ORDER_CONFIRMED',
+    });
     return existing.populate('acceptedBy', 'fullName role');
   }
   if (existing.orderStatus !== 'pending_verification') {
@@ -161,6 +169,28 @@ export async function acceptOrder(actor, orderId) {
 
   if (!order) {
     throw new AppError('Order status changed concurrently. Please refresh.', 409);
+  }
+
+  try {
+    const stockResult = await deductStockForOrder({
+      restaurantId: order.restaurantId,
+      order,
+      actor,
+      triggerEvent: 'ORDER_CONFIRMED',
+    });
+    meta.warnings = stockResult?.warnings || [];
+    meta.consumption = stockResult?.consumption || null;
+  } catch (err) {
+    // Revert acceptance cleanly so order stays pending_verification without negative stock
+    await Order.findByIdAndUpdate(order._id, {
+      $set: {
+        orderStatus: 'pending_verification',
+        staffApprovalStatus: 'pending',
+        acceptedBy: null,
+        acceptedAt: null,
+      },
+    });
+    throw err;
   }
 
   await createNotification({
@@ -217,6 +247,10 @@ export async function rejectOrder(actor, orderId, reason) {
 
   if (!order) {
     throw new AppError('Order status changed concurrently. Please refresh.', 409);
+  }
+
+  if (order.billingSessionId) {
+    await recalculateBillingSession(order.billingSessionId);
   }
 
   await createNotification({
@@ -539,4 +573,89 @@ export async function updateOrderPriority(actor, orderId, priority) {
   }
 
   return order.populate('kitchenTicketIds');
+}
+
+/**
+ * Cancels an accepted/preparing order, cancels active kitchen tickets,
+ * and idempotently reverses any automatic ingredient stock deductions.
+ */
+export async function cancelOrder(actor, orderId, reason = 'Cancelled by staff') {
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+  assertSameTenant(actor, order.restaurantId);
+
+  if (order.orderStatus === 'cancelled') {
+    return { order, stockReversal: null };
+  }
+  if (['served', 'completed', 'rejected'].includes(order.orderStatus)) {
+    throw new AppError(`Order cannot be cancelled from status '${order.orderStatus}'.`, 400);
+  }
+
+  const updatedOrder = await Order.findOneAndUpdate(
+    {
+      _id: orderId,
+      restaurantId: order.restaurantId,
+      orderStatus: { $in: ['pending_verification', 'accepted', 'sent_to_kitchen', 'preparing', 'ready'] },
+    },
+    {
+      $set: {
+        orderStatus: 'cancelled',
+        kitchenStatus: 'cancelled',
+        rejectionReason: reason || 'Cancelled by staff',
+      },
+    },
+    { new: true }
+  );
+
+  if (!updatedOrder) {
+    throw new AppError('Order status changed concurrently. Please refresh.', 409);
+  }
+
+  const activeTickets = await KitchenTicket.find({
+    orderId: updatedOrder._id,
+    status: { $in: ['NEW', 'ACCEPTED', 'PREPARING', 'READY'] },
+  });
+
+  for (const ticket of activeTickets) {
+    if (ticket.status !== 'CANCELLED') {
+      ticket.status = 'CANCELLED';
+      ticket.cancelledAt = new Date();
+      await ticket.save();
+      emitKitchenStationEvent(
+        updatedOrder.restaurantId,
+        ticket.kitchenStationId,
+        'kitchen:ticket-cancelled',
+        { ticket }
+      );
+    }
+  }
+
+  const stockReversal = await reverseStockForOrder({
+    restaurantId: updatedOrder.restaurantId,
+    order: updatedOrder,
+    actor,
+    reason: reason || 'Cancelled by staff',
+  });
+
+  if (updatedOrder.billingSessionId) {
+    await recalculateBillingSession(updatedOrder.billingSessionId);
+  }
+
+  await createNotification({
+    restaurantId: updatedOrder.restaurantId,
+    recipientRole: 'staff',
+    type: 'order_cancelled',
+    title: `Order ${updatedOrder.orderNumber} Cancelled`,
+    message: `Table ${updatedOrder.tableNumber} cancelled (${reason}).${
+      stockReversal ? ' Deducted stock reversed.' : ''
+    }`,
+    relatedOrderId: updatedOrder._id,
+  });
+
+  emitStaffEvent(updatedOrder.restaurantId, 'staff:order-rejected', { order: updatedOrder });
+  emitCustomerOrderEvent(updatedOrder, 'order:rejected');
+
+  return { order: updatedOrder, stockReversal };
 }

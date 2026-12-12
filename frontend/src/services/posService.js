@@ -26,8 +26,18 @@ export const posService = {
     return data.data.order;
   },
 
+  async applySessionDiscount(sessionId, payload) {
+    const { data } = await api.patch(`/pos/billing-sessions/${sessionId}/discount`, payload);
+    return data.data.billingSession;
+  },
+
   async generateInvoice(orderId) {
     const { data } = await api.post(`/billing/orders/${orderId}/invoice`);
+    return data.data.invoice;
+  },
+
+  async generateSessionInvoice(sessionId) {
+    const { data } = await api.post(`/billing/sessions/${sessionId}/invoice`);
     return data.data.invoice;
   },
 

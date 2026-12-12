@@ -206,10 +206,12 @@ Returns all 7 roles, descriptions, ranks, permission matrix, and assignable role
 - `GET /api/customer/menu/:restaurantSlug/:qrToken` — Validates QR token hash, opens/resumes an active `TableSession`, and returns active menu, categories, offers, and `session.sessionToken`
 - `POST /api/customer/cart/validate` — Recomputes authoritative item/portion/customization prices, eligible offer discount, and tax on the backend
 - `POST /api/customer/orders` — Requires valid `qrToken` + `x-table-session` header. Blocks unavailable items, ignores client-supplied prices, supports `idempotencyKey`, and creates `Order` with `orderStatus: "pending_verification"` and `paymentStatus: "unpaid"`
+- `GET /api/customer/billing-session` — Returns the active unpaid `BillingSession`, all order rounds (`sessionOrders`), and flattened `allItems` for the caller's `x-table-session`
 - `GET /api/customer/orders` — Lists orders belonging strictly to the caller's `x-table-session`
-- `GET /api/customer/orders/:orderId` — Returns order details only if `order.tableSessionId` matches the caller's `x-table-session` (`403` otherwise)
-- `POST /api/customer/orders/:orderId/pay/razorpay-order` — Initiates a single full-bill Razorpay gateway order for the caller's active `x-table-session` (used for both Pay Full Bill and equal Split Bill with Friends collection; returns `503` if Razorpay credentials are unconfigured)
-- `POST /api/customer/orders/:orderId/pay/razorpay-verify` — Verifies HMAC-SHA256 `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }` for the caller's `x-table-session`, settles the full bill in a single `Payment` transaction, marks `Order.paymentStatus = "PAID"` and `Invoice.paymentStatus = "PAID"`, and emits `order:paid` / `staff:order-paid`
+- `GET /api/customer/orders/:orderId` — Returns order details + linked `billingSession`, `sessionOrders` rounds, and combined `allItems` only if `order.tableSessionId` matches the caller's `x-table-session` (`403` otherwise)
+- `POST /api/customer/orders/:orderId/pay/razorpay-order` — Initiates a single full-bill Razorpay gateway order across the entire active `BillingSession` (marks `sessionStatus: "PAYMENT_PENDING"`; returns `503` if Razorpay credentials are unconfigured)
+- `POST /api/customer/orders/:orderId/pay/cancel-pending` — Safely restores `sessionStatus` from `"PAYMENT_PENDING"` to `"OPEN"` when checkout is dismissed before completion
+- `POST /api/customer/orders/:orderId/pay/razorpay-verify` — Verifies HMAC-SHA256 `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }` for the caller's `x-table-session`, settles the combined full bill in a single `Payment` transaction, closes `BillingSession` as `"PAID"`, marks all linked orders `"PAID"`, and emits `order:paid`, `staff:order-paid`, and `billing:session-updated`
 
 ---
 
@@ -256,8 +258,8 @@ Returns all 7 roles, descriptions, ranks, permission matrix, and assignable role
 
 Handshake authentication requires either `auth: { token: "<JWT>" }` (staff/kitchen) or `auth: { tableSessionToken: "<token>" }` (customer). Rooms are assigned strictly server-side:
 
-- **Customer Room** (`restaurant:{id}:session:{sessionId}`): `order:placed`, `order:accepted`, `order:rejected`, `order:preparing`, `order:ready`, `order:served`, `order:paid`
-- **Staff Room** (`restaurant:{id}:staff`): `staff:new-order`, `staff:order-accepted`, `staff:order-rejected`, `staff:order-sent-to-kitchen`, `staff:order-preparing`, `staff:order-ready`, `staff:order-served`, `staff:order-delayed`, `staff:order-paid`
+- **Customer Room** (`restaurant:{id}:session:{sessionId}`): `order:placed`, `order:accepted`, `order:rejected`, `order:preparing`, `order:ready`, `order:served`, `order:paid`, `billing:session-updated`
+- **Staff Room** (`restaurant:{id}:staff`): `staff:new-order`, `staff:order-accepted`, `staff:order-rejected`, `staff:order-sent-to-kitchen`, `staff:order-preparing`, `staff:order-ready`, `staff:order-served`, `staff:order-delayed`, `staff:order-paid`, `billing:session-updated`
 - **Kitchen Station Rooms** (`restaurant:{id}:station:{stationId}` & `restaurant:{id}:kds`): `kitchen:new-ticket`, `kitchen:ticket-accepted`, `kitchen:ticket-started`, `kitchen:ticket-ready`, `kitchen:ticket-cancelled`, `kitchen:ticket-priority`, `kitchen:ticket-delayed`
 - **Notifications**: `notification:new`
 
@@ -266,14 +268,16 @@ Handshake authentication requires either `auth: { token: "<JWT>" }` (staff/kitch
 ## 13. Phase 4 — POS, Billing, Payments, Refunds & Sales Reports
 
 ### POS Endpoints (Protected — `operate_pos`)
-- `GET /api/pos/workspace` — Returns tables with active billing status, open walk-in/table orders, active categories, and orderable menu items
+- `GET /api/pos/workspace` — Returns tables with `activeBillingSession` (combined rounds, all items, subtotal, discount, GST, grand total), `billingSessions`, open walk-in/table orders, active categories, and orderable menu items
 - `GET /api/pos/orders` — Lists POS-eligible orders
-- `POST /api/pos/orders` — Creates a table or Walk-In (`tableId: null`) POS order (`sendToKitchen` optional)
-- `PUT /api/pos/orders/:orderId/items` — Modifies items on unbilled/unpaid orders and recalculates subtotal, tax, and service charge on backend
+- `POST /api/pos/orders` — Creates a table or Walk-In (`tableId: null`) POS order linked to the table's active `BillingSession` (`sendToKitchen` optional)
+- `PUT /api/pos/orders/:orderId/items` — Modifies items on unbilled/unpaid orders and recalculates subtotal, tax, service charge, and parent `BillingSession` on backend
 - `PATCH /api/pos/orders/:orderId/discount` — Applies fixed/percentage discount (`apply_discount`: Owner/Manager only)
+- `PATCH /api/pos/billing-sessions/:sessionId/discount` — Applies fixed/percentage discount across a combined `BillingSession` (`apply_discount`: Owner/Manager only)
 
 ### Billing & Invoices (Protected — `operate_pos`)
-- `POST /api/billing/orders/:orderId/invoice` — Generates (or idempotently returns) an immutable `Invoice` with restaurant snapshot, item prices, CGST/SGST split, service charge, and rounding
+- `POST /api/billing/orders/:orderId/invoice` — Generates (or idempotently returns) an immutable combined `Invoice` for the order (resolving to its `BillingSession` if linked)
+- `POST /api/billing/sessions/:sessionId/invoice` — Generates (or idempotently returns) the single combined GST `Invoice` across all active rounds of a `BillingSession`
 - `GET /api/billing/invoices` — Lists invoices (`search`, `paymentStatus`, `from`, `to`, `page`, `limit`)
 - `GET /api/billing/invoices/:id` — Returns full invoice snapshot alongside `payments` and `refunds`
 
@@ -291,3 +295,36 @@ Handshake authentication requires either `auth: { token: "<JWT>" }` (staff/kitch
 
 ### Sales Reports (Protected — `view_sales_reports`)
 - `GET /api/reports/sales` — Returns `todaySales`, `periodSales`, `netSales`, `cashTotal`, `upiTotal`, `onlineTotal`, `cardTotal`, `totalRefunds`, `pendingPaymentsAmount`, `paidOrdersCount`, `unpaidOrdersCount`, `dailyBreakdown`, `paymentMethodBreakdown`, and `recentAuditLogs`
+
+---
+
+## 14. Phase 5 — Inventory, Recipes, Auto Stock Deduction, Suppliers, Employees & Reservations
+
+### Staff Order Cancellation + Stock Reversal
+- `PATCH /api/staff/orders/:id/cancel` — Cancels an order, cancels active kitchen tickets, and atomically reverses previously deducted recipe ingredients (`CANCELLATION_REVERSAL`) (`verify_orders`)
+
+### Inventory Management (Protected — `manage_inventory`)
+- `GET /api/inventory/management-overview` — Permission-scoped dashboard KPIs and recent activity feeds (`view_overview`)
+- `GET /api/inventory` — Lists ingredients with search, category, status filters, stock valuation, and KPIs
+- `POST /api/inventory` — Creates an ingredient with initial stock movement if opening stock > 0
+- `GET /api/inventory/:id`, `PUT /api/inventory/:id`, `PATCH /api/inventory/:id/status`, `DELETE /api/inventory/:id`
+- `GET /api/inventory/alerts` — Lists `LOW_STOCK` and `OUT_OF_STOCK` ingredients
+- `GET /api/inventory/movements`, `GET /api/inventory/:id/history` — Filterable audit log of stock movements
+- `POST /api/inventory/:id/stock-in`, `POST /api/inventory/:id/stock-out`, `POST /api/inventory/:id/adjustment`, `POST /api/inventory/:id/wastage` — Atomic non-negative stock operations
+
+### Recipe Management
+- `GET /api/recipes`, `GET /api/recipes/:id` — Lists recipes with live estimated ingredient cost & unconfigured dishes (`view_recipes`)
+- `POST /api/recipes`, `PUT /api/recipes/:id`, `DELETE /api/recipes/:id` — Enforces unique recipe per `menuItemId`, inventory ownership, unit compatibility, and positive quantities (`manage_recipes`)
+
+### Suppliers & Purchases (Protected — `manage_suppliers`)
+- `GET /api/suppliers`, `POST /api/suppliers`, `GET /api/suppliers/:id`, `PUT /api/suppliers/:id`, `PATCH /api/suppliers/:id/status`, `DELETE /api/suppliers/:id`, `GET /api/suppliers/:id/purchases`
+- `GET /api/purchases`, `POST /api/purchases`, `GET /api/purchases/:id` — Idempotent purchase recording (`idempotencyKey` + supplier invoice duplicate guard) that atomically increments stock and records `PURCHASE_IN` movements
+
+### Employee Management, Attendance, Shifts & Assignments
+- `GET /api/employees`, `POST /api/employees`, `GET /api/employees/:id`, `PUT /api/employees/:id`, `PATCH /api/employees/:id/status`, `PATCH /api/employees/:id/assignments`, `GET /api/employees/activity` (`manage_employees`)
+- `GET /api/employees/attendance`, `POST /api/employees/attendance/check-in`, `POST /api/employees/attendance/check-out` — Timezone-aware daily attendance with duplicate check-in prevention (`self_attendance`; managers can manage all staff)
+- `GET /api/employees/shifts` (`self_attendance`), `POST /api/employees/shifts`, `PUT /api/employees/shifts/:shiftId`, `DELETE /api/employees/shifts/:shiftId` (`manage_employees`) — Enforces non-overlapping shifts per employee
+
+### Table Reservations (Protected — `manage_reservations`)
+- `GET /api/reservations/availability` — Slot availability & seating capacity check in the restaurant's timezone
+- `GET /api/reservations`, `POST /api/reservations`, `GET /api/reservations/:id`, `PUT /api/reservations/:id`, `PATCH /api/reservations/:id/status`, `DELETE /api/reservations/:id` — Enforces capacity limits, prevents double-booking overlaps, and safely syncs `available` <-> `reserved` table states without clobbering `occupied` tables

@@ -52,6 +52,13 @@ export const PERMISSIONS = {
   APPLY_DISCOUNT: 'apply_discount',
   PROCESS_REFUND: 'process_refund',
   VIEW_SALES_REPORTS: 'view_sales_reports',
+  MANAGE_INVENTORY: 'manage_inventory',
+  VIEW_RECIPES: 'view_recipes',
+  MANAGE_RECIPES: 'manage_recipes',
+  MANAGE_SUPPLIERS: 'manage_suppliers',
+  MANAGE_EMPLOYEES: 'manage_employees',
+  SELF_ATTENDANCE: 'self_attendance',
+  MANAGE_RESERVATIONS: 'manage_reservations',
 };
 
 export const PERMISSION_LABELS = {
@@ -78,7 +85,13 @@ export const PERMISSION_LABELS = {
   apply_discount: 'Apply POS Discounts',
   process_refund: 'Approve & Process Refunds',
   view_sales_reports: 'View Sales & Billing Reports',
-  manage_inventory: 'Inventory & Recipes (Phase 5)',
+  manage_inventory: 'Inventory & Stock Operations',
+  view_recipes: 'View Dish Recipes',
+  manage_recipes: 'Manage Dish Recipes',
+  manage_suppliers: 'Suppliers & Purchases',
+  manage_employees: 'Employee, Shift & Attendance Management',
+  self_attendance: 'Daily Check-In / Check-Out',
+  manage_reservations: 'Table Reservation Management',
   view_analytics: 'Analytics & Reports (Phase 6)',
 };
 

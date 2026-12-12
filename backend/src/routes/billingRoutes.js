@@ -9,6 +9,7 @@ const router = Router();
 router.use(authenticate, requirePermissions(PERMISSIONS.OPERATE_POS));
 
 router.post('/orders/:orderId/invoice', billingController.generateInvoice);
+router.post('/sessions/:sessionId/invoice', billingController.generateSessionInvoice);
 router.get('/invoices', billingController.listInvoices);
 router.get('/invoices/:id', billingController.getInvoiceById);
 

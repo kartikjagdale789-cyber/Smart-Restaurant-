@@ -5,6 +5,7 @@ import { authenticate } from '../middleware/authMiddleware.js';
 import { requirePermissions } from '../middleware/rbacMiddleware.js';
 import { validateBody } from '../middleware/validateMiddleware.js';
 import {
+  cancelOrderSchema,
   rejectOrderSchema,
   updateOrderPrioritySchema,
 } from '../validators/staffOrderValidator.js';
@@ -42,6 +43,12 @@ router.patch(
   requirePermissions(PERMISSIONS.MANAGE_PRIORITY),
   validateBody(updateOrderPrioritySchema),
   staffOrderController.updateOrderPriority
+);
+router.patch(
+  '/:id/cancel',
+  requirePermissions(PERMISSIONS.VERIFY_ORDERS),
+  validateBody(cancelOrderSchema),
+  staffOrderController.cancelOrder
 );
 
 export default router;

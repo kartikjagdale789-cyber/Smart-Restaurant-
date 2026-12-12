@@ -40,6 +40,8 @@ export function SettingsPage() {
     invoicePrefix: 'INV',
     orderNotifications: true,
     lowStockAlerts: true,
+    insufficientStockPolicy: 'block',
+    reservationSlotMinutes: 90,
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -65,6 +67,8 @@ export function SettingsPage() {
             invoicePrefix: rest.settings.invoicePrefix || 'INV',
             orderNotifications: Boolean(rest.settings.orderNotifications),
             lowStockAlerts: Boolean(rest.settings.lowStockAlerts),
+            insufficientStockPolicy: rest.settings.insufficientStockPolicy || 'block',
+            reservationSlotMinutes: rest.settings.reservationSlotMinutes ?? 90,
           });
         }
       } catch (err) {
@@ -100,6 +104,8 @@ export function SettingsPage() {
           invoicePrefix: settings.invoicePrefix.trim().toUpperCase() || 'INV',
           orderNotifications: settings.orderNotifications,
           lowStockAlerts: settings.lowStockAlerts,
+          insufficientStockPolicy: settings.insufficientStockPolicy,
+          reservationSlotMinutes: Number(settings.reservationSlotMinutes) || 90,
         },
       });
       setLocalRestaurant(updated);
@@ -245,6 +251,43 @@ export function SettingsPage() {
                       setSettings((prev) => ({ ...prev, serviceChargeRate: e.target.value }))
                     }
                     disabled={!canEditSettings || !settings.serviceChargeEnabled}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Select
+                    label="Insufficient Stock Rule (Order Confirmation)"
+                    name="insufficientStockPolicy"
+                    value={settings.insufficientStockPolicy}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        insufficientStockPolicy: e.target.value,
+                      }))
+                    }
+                    options={[
+                      { value: 'block', label: 'Block Order Confirmation & Notify Staff' },
+                      {
+                        value: 'allow_shortage',
+                        label: 'Allow Confirmation, Deduct to Zero & Alert',
+                      },
+                    ]}
+                    disabled={!canEditSettings}
+                  />
+                  <Input
+                    label="Default Reservation Slot (mins)"
+                    name="reservationSlotMinutes"
+                    type="number"
+                    min="30"
+                    max="360"
+                    value={settings.reservationSlotMinutes}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        reservationSlotMinutes: e.target.value,
+                      }))
+                    }
+                    disabled={!canEditSettings}
                   />
                 </div>
 

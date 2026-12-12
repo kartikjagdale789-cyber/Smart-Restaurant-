@@ -38,11 +38,24 @@ export const placeOrder = asyncHandler(async (req, res) => {
 
 export const getCustomerOrder = asyncHandler(async (req, res) => {
   const sessionToken = req.headers['x-table-session'] || '';
-  const order = await customerService.getCustomerOrder(req.params.orderId, sessionToken);
+  const data = await customerService.getCustomerOrderWithBilling(
+    req.params.orderId,
+    sessionToken
+  );
   return sendSuccess(res, {
     statusCode: 200,
     message: 'Order details retrieved.',
-    data: { order },
+    data,
+  });
+});
+
+export const getActiveBillingSession = asyncHandler(async (req, res) => {
+  const sessionToken = req.headers['x-table-session'] || '';
+  const data = await customerService.getCustomerActiveBillingSummary(sessionToken);
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: 'Active table billing session retrieved.',
+    data,
   });
 });
 
@@ -79,6 +92,19 @@ export const verifyCustomerRazorpayPayment = asyncHandler(async (req, res) => {
   return sendSuccess(res, {
     statusCode: 200,
     message: 'Full bill payment verified and completed.',
+    data,
+  });
+});
+
+export const cancelPendingCheckout = asyncHandler(async (req, res) => {
+  const sessionToken = req.headers['x-table-session'] || '';
+  const data = await customerService.cancelPendingCustomerCheckout(
+    req.params.orderId,
+    sessionToken
+  );
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: 'Pending checkout state cleared.',
     data,
   });
 });

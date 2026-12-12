@@ -4,17 +4,23 @@ import authRoutes from './authRoutes.js';
 import billingRoutes from './billingRoutes.js';
 import categoryRoutes from './categoryRoutes.js';
 import customerRoutes from './customerRoutes.js';
+import employeeRoutes from './employeeRoutes.js';
+import inventoryRoutes from './inventoryRoutes.js';
 import kitchenRoutes from './kitchenRoutes.js';
 import menuRoutes from './menuRoutes.js';
 import notificationRoutes from './notificationRoutes.js';
 import offerRoutes from './offerRoutes.js';
 import paymentRoutes from './paymentRoutes.js';
 import posRoutes from './posRoutes.js';
+import purchaseRoutes from './purchaseRoutes.js';
+import recipeRoutes from './recipeRoutes.js';
 import refundRoutes from './refundRoutes.js';
 import reportRoutes from './reportRoutes.js';
+import reservationRoutes from './reservationRoutes.js';
 import restaurantRoutes from './restaurantRoutes.js';
 import roleRoutes from './roleRoutes.js';
 import staffOrderRoutes from './staffOrderRoutes.js';
+import supplierRoutes from './supplierRoutes.js';
 import tableRoutes from './tableRoutes.js';
 import uploadRoutes from './uploadRoutes.js';
 import userRoutes from './userRoutes.js';
@@ -30,7 +36,7 @@ router.get('/health', (_req, res) => {
     message: 'RestaurantOS API is running',
     data: {
       service: 'restaurantos-backend',
-      phase: 4,
+      phase: 5,
       database: dbStatus,
       timestamp: new Date().toISOString(),
     },
@@ -55,5 +61,11 @@ router.use('/billing', billingRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/refunds', refundRoutes);
 router.use('/reports', reportRoutes);
+router.use('/inventory', inventoryRoutes);
+router.use('/recipes', recipeRoutes);
+router.use('/suppliers', supplierRoutes);
+router.use('/purchases', purchaseRoutes);
+router.use('/employees', employeeRoutes);
+router.use('/reservations', reservationRoutes);
 
 export default router;

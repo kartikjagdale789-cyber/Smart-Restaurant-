@@ -203,9 +203,12 @@ export function CustomerMenuPage() {
     );
   }
 
-  const { restaurant, table, categories, offers } = menuData;
+  const { restaurant, table, categories, offers, activeBillingSession, activeBillingOrders } =
+    menuData;
   const currency = restaurant.currency || 'INR';
   const totalCartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
+  const trackingOrderTargetId =
+    activeBillingOrders?.[activeBillingOrders.length - 1]?._id || sessionOrders[0]?._id;
 
   return (
     <div className="min-h-screen bg-stone-50 pb-24">
@@ -236,13 +239,20 @@ export function CustomerMenuPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {sessionOrders.length > 0 && (
+            {trackingOrderTargetId && (
               <Link
-                to={`/menu/${restaurantSlug}/table/${qrToken}/order/${sessionOrders[0]._id}`}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-stone-100"
+                to={`/menu/${restaurantSlug}/table/${qrToken}/order/${trackingOrderTargetId}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
               >
                 <Receipt className="h-4 w-4 text-indigo-600" />
-                <span className="hidden sm:inline">My Orders</span>
+                <span>
+                  {activeBillingSession
+                    ? `Active Bill (${activeBillingOrders?.length || 1}) · ${formatCurrency(
+                        activeBillingSession.grandTotal,
+                        currency
+                      )}`
+                    : 'My Orders'}
+                </span>
               </Link>
             )}
             <button

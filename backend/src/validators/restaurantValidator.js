@@ -15,6 +15,8 @@ const settingsSchema = z
     invoicePrefix: z.string().trim().min(1).max(10).optional(),
     orderNotifications: z.boolean().optional(),
     lowStockAlerts: z.boolean().optional(),
+    insufficientStockPolicy: z.enum(['block', 'allow_shortage']).optional(),
+    reservationSlotMinutes: z.coerce.number().int().min(30).max(360).optional(),
   })
   .optional();
 

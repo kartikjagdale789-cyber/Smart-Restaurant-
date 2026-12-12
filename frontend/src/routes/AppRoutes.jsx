@@ -3,15 +3,22 @@ import { AdminLayout } from '../layouts/AdminLayout';
 import { PosLayout } from '../layouts/PosLayout';
 import { StaffLayout } from '../layouts/StaffLayout';
 import { AvailabilityPage } from '../pages/admin/AvailabilityPage';
+import { AttendancePage } from '../pages/admin/AttendancePage';
 import { CategoriesPage } from '../pages/admin/CategoriesPage';
+import { EmployeesPage } from '../pages/admin/EmployeesPage';
 import { FoodItemsPage } from '../pages/admin/FoodItemsPage';
+import { InventoryPage } from '../pages/admin/InventoryPage';
 import { KitchenStationsPage } from '../pages/admin/KitchenStationsPage';
 import { MenuOverviewPage } from '../pages/admin/MenuOverviewPage';
 import { OffersPage } from '../pages/admin/OffersPage';
 import { OverviewPage } from '../pages/admin/OverviewPage';
+import { RecipesPage } from '../pages/admin/RecipesPage';
+import { ReservationsPage } from '../pages/admin/ReservationsPage';
 import { RestaurantProfilePage } from '../pages/admin/RestaurantProfilePage';
 import { RolesPermissionsPage } from '../pages/admin/RolesPermissionsPage';
 import { SettingsPage } from '../pages/admin/SettingsPage';
+import { ShiftsPage } from '../pages/admin/ShiftsPage';
+import { SuppliersPage } from '../pages/admin/SuppliersPage';
 import { TablesPage } from '../pages/admin/TablesPage';
 import { UsersPage } from '../pages/admin/UsersPage';
 import { ForgotPasswordPage } from '../pages/auth/ForgotPasswordPage';
@@ -103,6 +110,31 @@ export function AppRoutes() {
 
           <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_STATIONS} />}>
             <Route path="kitchen-stations" element={<KitchenStationsPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_INVENTORY} />}>
+            <Route path="inventory" element={<InventoryPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.VIEW_RECIPES} />}>
+            <Route path="recipes" element={<RecipesPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_SUPPLIERS} />}>
+            <Route path="suppliers" element={<SuppliersPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_EMPLOYEES} />}>
+            <Route path="employees" element={<EmployeesPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.SELF_ATTENDANCE} />}>
+            <Route path="attendance" element={<AttendancePage />} />
+            <Route path="shifts" element={<ShiftsPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_RESERVATIONS} />}>
+            <Route path="reservations" element={<ReservationsPage />} />
           </Route>
 
           <Route path="restaurant" element={<RestaurantProfilePage />} />

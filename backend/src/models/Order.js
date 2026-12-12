@@ -68,6 +68,17 @@ const orderSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    billingSessionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'BillingSession',
+      default: null,
+      index: true,
+    },
+    roundNumber: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
     orderSource: {
       type: String,
       enum: ['qr', 'pos'],

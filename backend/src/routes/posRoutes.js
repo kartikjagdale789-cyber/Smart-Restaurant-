@@ -28,5 +28,11 @@ router.patch(
   validateBody(applyDiscountSchema),
   posController.applyDiscount
 );
+router.patch(
+  '/billing-sessions/:sessionId/discount',
+  requirePermissions(PERMISSIONS.APPLY_DISCOUNT),
+  validateBody(applyDiscountSchema),
+  posController.applySessionDiscount
+);
 
 export default router;

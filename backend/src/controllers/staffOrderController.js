@@ -21,11 +21,16 @@ export const getStaffOrderById = asyncHandler(async (req, res) => {
 });
 
 export const acceptOrder = asyncHandler(async (req, res) => {
-  const order = await staffOrderService.acceptOrder(req.user, req.params.id);
+  const meta = {};
+  const order = await staffOrderService.acceptOrder(req.user, req.params.id, meta);
   return sendSuccess(res, {
     statusCode: 200,
     message: 'Order accepted by staff.',
-    data: { order },
+    data: {
+      order,
+      stockWarnings: meta.warnings || [],
+      stockConsumption: meta.consumption || null,
+    },
   });
 });
 
@@ -72,5 +77,18 @@ export const updateOrderPriority = asyncHandler(async (req, res) => {
     statusCode: 200,
     message: `Order priority updated to ${req.body.priority}.`,
     data: { order },
+  });
+});
+
+export const cancelOrder = asyncHandler(async (req, res) => {
+  const result = await staffOrderService.cancelOrder(
+    req.user,
+    req.params.id,
+    req.body?.reason
+  );
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: 'Order cancelled and any deducted stock has been reversed.',
+    data: result,
   });
 });

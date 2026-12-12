@@ -14,6 +14,18 @@ export const generateInvoice = asyncHandler(async (req, res) => {
   });
 });
 
+export const generateSessionInvoice = asyncHandler(async (req, res) => {
+  const invoice = await billingService.generateInvoiceForBillingSession(
+    req.user,
+    req.params.sessionId
+  );
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Combined session invoice generated successfully.',
+    data: { invoice },
+  });
+});
+
 export const listInvoices = asyncHandler(async (req, res) => {
   const data = await billingService.listInvoices(req.user, req.query);
   return sendSuccess(res, {

@@ -65,3 +65,18 @@ export function emitNotificationEvent(restaurantId, { recipientRole, stationId, 
 
   io.to(ROOMS.restaurant(rid)).emit('notification:new', { notification });
 }
+
+export function emitBillingSessionEvent(billingSession, eventName = 'billing:session-updated') {
+  if (!billingSession?.restaurantId) return;
+  const rid = billingSession.restaurantId._id
+    ? billingSession.restaurantId._id.toString()
+    : billingSession.restaurantId.toString();
+
+  emitSafe(ROOMS.staff(rid), eventName, { billingSession });
+  if (billingSession.tableSessionId) {
+    const sid = billingSession.tableSessionId._id
+      ? billingSession.tableSessionId._id.toString()
+      : billingSession.tableSessionId.toString();
+    emitSafe(ROOMS.customerSession(rid, sid), eventName, { billingSession });
+  }
+}

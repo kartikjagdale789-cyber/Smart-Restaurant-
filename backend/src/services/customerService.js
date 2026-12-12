@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { BillingAuditLog } from '../models/BillingAuditLog.js';
+import { BillingSession } from '../models/BillingSession.js';
 import { Category } from '../models/Category.js';
 import { Invoice } from '../models/Invoice.js';
 import { MenuItem } from '../models/MenuItem.js';
@@ -11,7 +12,18 @@ import { Payment } from '../models/Payment.js';
 import { Restaurant } from '../models/Restaurant.js';
 import { RestaurantTable } from '../models/RestaurantTable.js';
 import { TableSession } from '../models/TableSession.js';
-import { emitCustomerOrderEvent, emitStaffEvent } from '../sockets/realtimeEvents.js';
+import {
+  emitBillingSessionEvent,
+  emitCustomerOrderEvent,
+  emitStaffEvent,
+} from '../sockets/realtimeEvents.js';
+import { generateInvoiceForBillingSession } from './billingService.js';
+import {
+  attachOrderToBillingSession,
+  findOrCreateActiveBillingSession,
+  getPopulatedBillingSession,
+  syncBillingSessionAfterInvoiceSettlement,
+} from './billingSessionService.js';
 import { createNotification } from './notificationService.js';
 import { AppError } from '../utils/AppError.js';
 import { calculateBillTotals, round2 } from '../utils/billingCalculator.js';
@@ -162,6 +174,15 @@ export async function getCustomerMenu(restaurantSlug, qrToken, incomingSessionTo
       isOrderableNow: item.isCurrentlyOrderable(now),
     }));
 
+  const openBilling = await BillingSession.findOne({
+    restaurantId: restaurant._id,
+    tableId: table._id,
+    isActiveTableBill: true,
+  });
+  const activeBillingBundle = openBilling
+    ? await getPopulatedBillingSession(openBilling._id)
+    : null;
+
   return {
     restaurant: {
       _id: restaurant._id,
@@ -187,6 +208,8 @@ export async function getCustomerMenu(restaurantSlug, qrToken, incomingSessionTo
       sessionToken,
       startedAt: session.startedAt,
     },
+    activeBillingSession: activeBillingBundle?.billingSession || null,
+    activeBillingOrders: activeBillingBundle?.orders || [],
     categories,
     items,
     offers,
@@ -489,11 +512,18 @@ export async function placeCustomerOrder(payload, incomingSessionToken = '') {
     throw new AppError('Order must contain at least one valid item.', 400);
   }
 
+  const billingSession = await findOrCreateActiveBillingSession({
+    restaurantId: restaurant._id,
+    table,
+    tableSessionId: session._id,
+  });
+
   const orderPayload = {
     restaurantId: restaurant._id,
     tableId: table._id,
     tableNumber: table.tableNumber,
     tableSessionId: session._id,
+    billingSessionId: billingSession._id,
     orderNumber: generateOrderNumber(),
     customerName: payload.customerName || '',
     items: pricing.validatedItems,
@@ -514,6 +544,12 @@ export async function placeCustomerOrder(payload, incomingSessionToken = '') {
   }
 
   const order = await Order.create(orderPayload);
+  const updatedBillingSession = await attachOrderToBillingSession({
+    billingSession,
+    order,
+    restaurant,
+  });
+  const freshOrder = await Order.findById(order._id);
 
   // Atomically mark table as occupied if it was available or reserved
   await RestaurantTable.findOneAndUpdate(
@@ -525,15 +561,20 @@ export async function placeCustomerOrder(payload, incomingSessionToken = '') {
     restaurantId: restaurant._id,
     recipientRole: 'staff',
     type: 'new_qr_order',
-    title: `New Order ${order.orderNumber} (Table ${order.tableNumber})`,
-    message: `${order.items.length} item(s) awaiting staff verification.`,
-    relatedOrderId: order._id,
+    title: `New Order ${freshOrder.orderNumber} (Table ${freshOrder.tableNumber})`,
+    message: `${freshOrder.items.length} item(s) (Round #${freshOrder.roundNumber}) awaiting staff verification.`,
+    relatedOrderId: freshOrder._id,
   });
 
-  emitStaffEvent(restaurant._id, 'staff:new-order', { order });
-  emitCustomerOrderEvent(order, 'order:placed');
+  emitStaffEvent(restaurant._id, 'staff:new-order', {
+    order: freshOrder,
+    billingSession: updatedBillingSession,
+  });
+  emitCustomerOrderEvent(freshOrder, 'order:placed', {
+    billingSession: updatedBillingSession,
+  });
 
-  return order;
+  return freshOrder;
 }
 
 export async function getCustomerOrder(orderId, incomingSessionToken = '') {
@@ -545,7 +586,7 @@ export async function getCustomerOrder(orderId, incomingSessionToken = '') {
 
   const order = await Order.findById(orderId).populate(
     'restaurantId',
-    'name slug logo currency city'
+    'name slug logo currency city settings.taxEnabled settings.defaultTaxRate'
   );
   if (!order) {
     throw new AppError('Order not found.', 404);
@@ -558,6 +599,20 @@ export async function getCustomerOrder(orderId, incomingSessionToken = '') {
   return order;
 }
 
+export async function getCustomerOrderWithBilling(orderId, incomingSessionToken = '') {
+  const order = await getCustomerOrder(orderId, incomingSessionToken);
+  let bundle = null;
+  if (order.billingSessionId) {
+    bundle = await getPopulatedBillingSession(order.billingSessionId);
+  }
+  return {
+    order,
+    billingSession: bundle?.billingSession || null,
+    sessionOrders: bundle?.orders || [order],
+    allItems: bundle?.allItems || order.items,
+  };
+}
+
 export async function listCustomerSessionOrders(incomingSessionToken = '') {
   const session = await resolveSessionStrictly(incomingSessionToken);
 
@@ -565,6 +620,24 @@ export async function listCustomerSessionOrders(incomingSessionToken = '') {
     restaurantId: session.restaurantId,
     tableSessionId: session._id,
   }).sort({ createdAt: -1 });
+}
+
+export async function getCustomerActiveBillingSummary(incomingSessionToken = '') {
+  const session = await resolveSessionStrictly(incomingSessionToken);
+  const openBilling = await BillingSession.findOne({
+    restaurantId: session.restaurantId,
+    tableId: session.tableId,
+    isActiveTableBill: true,
+  });
+  if (!openBilling) {
+    return { billingSession: null, sessionOrders: [], allItems: [] };
+  }
+  const bundle = await getPopulatedBillingSession(openBilling._id);
+  return {
+    billingSession: bundle?.billingSession || null,
+    sessionOrders: bundle?.orders || [],
+    allItems: bundle?.allItems || [],
+  };
 }
 
 /**
@@ -604,83 +677,31 @@ export async function createCustomerFullBillRazorpayOrder(orderId, incomingSessi
     throw new AppError('Restaurant not found.', 404);
   }
 
-  let invoice = await Invoice.findOne({ orderId: order._id, status: 'active' });
-  if (!invoice) {
-    const bill = calculateBillTotals({
-      subtotal: order.subtotal,
-      discount: order.discount || 0,
-      settings: restaurant.settings,
-    });
-    const prefix = restaurant.settings?.invoicePrefix || 'INV';
-    const invNum = `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto
-      .randomBytes(3)
-      .toString('hex')
-      .toUpperCase()}`;
-
-    invoice = await Invoice.create({
+  let billingSession = order.billingSessionId
+    ? await BillingSession.findById(order.billingSessionId)
+    : null;
+  if (!billingSession) {
+    const table = order.tableId ? await RestaurantTable.findById(order.tableId) : null;
+    billingSession = await findOrCreateActiveBillingSession({
       restaurantId: restaurant._id,
-      orderId: order._id,
-      orderNumber: order.orderNumber,
-      invoiceNumber: invNum,
-      tableId: order.tableId || null,
-      tableNumber: order.tableNumber || 'Walk-In',
-      orderSource: 'qr',
-      customerName: order.customerName || '',
-      restaurantSnapshot: {
-        name: restaurant.name,
-        logo: restaurant.logo || '',
-        email: restaurant.email || '',
-        phone: restaurant.phone || '',
-        address: restaurant.address || '',
-        city: restaurant.city || '',
-        state: restaurant.state || '',
-        country: restaurant.country || '',
-        gstNumber: restaurant.gstNumber || '',
-        currency: restaurant.currency || 'INR',
-      },
-      items: order.items.map((item) => ({
-        menuItemId: item.menuItemId,
-        name: item.name,
-        portionName: item.portionName,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        lineTotal: item.lineTotal,
-        customizations: item.customizations || [],
-        spiceLevel: item.spiceLevel || '',
-        specialInstructions: item.specialInstructions || '',
-      })),
-      subtotal: bill.subtotal,
-      discount: bill.discount,
-      discountReason: order.discountReason || '',
-      taxEnabled: bill.taxEnabled,
-      cgstRate: bill.cgstRate,
-      sgstRate: bill.sgstRate,
-      cgstAmount: bill.cgstAmount,
-      sgstAmount: bill.sgstAmount,
-      taxRate: bill.taxRate,
-      taxAmount: bill.taxAmount,
-      serviceChargeRate: bill.serviceChargeRate,
-      serviceChargeAmount: bill.serviceChargeAmount,
-      roundingAdjustment: bill.roundingAdjustment,
-      grandTotal: bill.grandTotal,
-      amountPaid: 0,
-      remainingBalance: bill.grandTotal,
-      refundedAmount: 0,
-      paymentStatus: 'UNPAID',
-      generatedBy: order.acceptedBy || restaurant.owner,
-      billedAt: new Date(),
+      table,
+      tableSessionId: session._id,
     });
-
-    await Order.findByIdAndUpdate(order._id, {
-      $set: {
-        invoiceId: invoice._id,
-        taxRate: bill.taxRate,
-        tax: bill.taxAmount,
-        serviceCharge: bill.serviceChargeAmount,
-        totalAmount: bill.grandTotal,
-      },
-    });
+    await attachOrderToBillingSession({ billingSession, order, restaurant });
   }
+
+  if (billingSession.sessionStatus === 'PAID' || billingSession.paymentStatus === 'PAID') {
+    throw new AppError('This billing session is already paid in full.', 400);
+  }
+
+  const invoice = await generateInvoiceForBillingSession(
+    {
+      _id: order.acceptedBy || restaurant.owner,
+      role: 'restaurant_owner',
+      restaurantId: restaurant._id,
+    },
+    billingSession._id
+  );
 
   const fullBalance = round2(invoice.remainingBalance);
   if (fullBalance <= 0) {
@@ -703,6 +724,7 @@ export async function createCustomerFullBillRazorpayOrder(orderId, incomingSessi
       receipt: invoice.invoiceNumber,
       notes: {
         invoiceId: invoice._id.toString(),
+        billingSessionId: billingSession._id.toString(),
         restaurantId: restaurant._id.toString(),
         orderId: order._id.toString(),
       },
@@ -717,6 +739,13 @@ export async function createCustomerFullBillRazorpayOrder(orderId, incomingSessi
     );
   }
 
+  await BillingSession.findByIdAndUpdate(billingSession._id, {
+    $set: {
+      sessionStatus: 'PAYMENT_PENDING',
+      pendingGatewayOrderId: rpOrder.id,
+    },
+  });
+
   return {
     gatewayOrderId: rpOrder.id,
     amount: fullBalance,
@@ -724,12 +753,45 @@ export async function createCustomerFullBillRazorpayOrder(orderId, incomingSessi
     currency: rpOrder.currency,
     keyId: env.razorpay.keyId,
     invoiceId: invoice._id,
+    billingSessionId: billingSession._id,
   };
+}
+
+export async function cancelPendingCustomerCheckout(orderId, incomingSessionToken = '') {
+  const session = await resolveSessionStrictly(incomingSessionToken);
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new AppError('Invalid order ID.', 400);
+  }
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+  if (order.tableSessionId?.toString() !== session._id.toString()) {
+    throw new AppError('Access denied: this order belongs to another table session.', 403);
+  }
+  if (!order.billingSessionId) return { billingSession: null };
+
+  const updated = await BillingSession.findOneAndUpdate(
+    {
+      _id: order.billingSessionId,
+      sessionStatus: 'PAYMENT_PENDING',
+      paidAmount: 0,
+    },
+    {
+      $set: {
+        sessionStatus: 'OPEN',
+        pendingGatewayOrderId: null,
+      },
+    },
+    { new: true }
+  );
+  if (updated) emitBillingSessionEvent(updated);
+  return { billingSession: updated };
 }
 
 /**
  * Verifies Razorpay signature and records ONE complete full-bill payment.
- * Updates Order & Invoice status to PAID only after successful full payment verification.
+ * Updates BillingSession, Invoice & all linked Orders to PAID only after successful verification.
  */
 export async function verifyCustomerFullBillRazorpayPayment(
   orderId,
@@ -750,6 +812,15 @@ export async function verifyCustomerFullBillRazorpayPayment(
     throw new AppError('Access denied: this order belongs to another table session.', 403);
   }
 
+  const revertPendingIfUnpaid = async () => {
+    if (order.billingSessionId) {
+      await BillingSession.findOneAndUpdate(
+        { _id: order.billingSessionId, sessionStatus: 'PAYMENT_PENDING', paidAmount: 0 },
+        { $set: { sessionStatus: 'OPEN', pendingGatewayOrderId: null } }
+      );
+    }
+  };
+
   const expectedSignature = crypto
     .createHmac('sha256', env.razorpay.keySecret)
     .update(`${payload.razorpay_order_id}|${payload.razorpay_payment_id}`)
@@ -759,6 +830,7 @@ export async function verifyCustomerFullBillRazorpayPayment(
   const expBuf = Buffer.from(expectedSignature, 'utf8');
 
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    await revertPendingIfUnpaid();
     throw new AppError('Payment signature verification failed.', 400);
   }
 
@@ -771,6 +843,7 @@ export async function verifyCustomerFullBillRazorpayPayment(
   );
   const rpPayment = await payRes.json();
   if (!payRes.ok || !['captured', 'authorized'].includes(rpPayment.status)) {
+    await revertPendingIfUnpaid();
     throw new AppError('Payment could not be confirmed as captured.', 400);
   }
 
@@ -779,13 +852,12 @@ export async function verifyCustomerFullBillRazorpayPayment(
   return runWithOptionalTransaction(async (txSession) => {
     const opts = txSession ? { session: txSession } : {};
 
-    const invoice = await Invoice.findOne(
-      { orderId: order._id, status: 'active' },
-      null,
-      opts
-    );
+    const invoiceFilter = order.billingSessionId
+      ? { billingSessionId: order.billingSessionId, status: 'active' }
+      : { orderId: order._id, status: 'active' };
+    const invoice = await Invoice.findOne(invoiceFilter, null, opts);
     if (!invoice) {
-      throw new AppError('Invoice not found for this order.', 404);
+      throw new AppError('Invoice not found for this billing session.', 404);
     }
 
     const existingPay = await Payment.findOne(
@@ -798,10 +870,14 @@ export async function verifyCustomerFullBillRazorpayPayment(
         'restaurantId',
         'name slug logo currency city'
       );
-      return { order: freshOrder, invoice };
+      const bs = order.billingSessionId
+        ? await BillingSession.findById(order.billingSessionId, null, opts)
+        : null;
+      return { order: freshOrder, invoice, billingSession: bs };
     }
 
     if (verifiedAmount + 0.01 < round2(invoice.remainingBalance)) {
+      await revertPendingIfUnpaid();
       throw new AppError(
         'Customer checkout requires full bill settlement in one transaction.',
         400
@@ -832,7 +908,8 @@ export async function verifyCustomerFullBillRazorpayPayment(
         {
           restaurantId: invoice.restaurantId,
           invoiceId: invoice._id,
-          orderId: order._id,
+          orderId: invoice.orderId,
+          billingSessionId: invoice.billingSessionId || order.billingSessionId || null,
           paymentReference: `PAY-${Date.now().toString().slice(-6)}-${crypto
             .randomBytes(4)
             .toString('hex')
@@ -851,6 +928,18 @@ export async function verifyCustomerFullBillRazorpayPayment(
       ],
       opts
     );
+
+    let updatedBillingSession = null;
+    if (invoice.billingSessionId || order.billingSessionId) {
+      updatedBillingSession = await syncBillingSessionAfterInvoiceSettlement({
+        billingSessionId: invoice.billingSessionId || order.billingSessionId,
+        invoice: updatedInvoice,
+        amountPaid: invoice.grandTotal,
+        remainingBalance: 0,
+        paymentStatus: 'PAID',
+        opts,
+      });
+    }
 
     const updatedOrder = await Order.findByIdAndUpdate(
       order._id,
@@ -874,6 +963,7 @@ export async function verifyCustomerFullBillRazorpayPayment(
           invoiceId: invoice._id,
           paymentId: createdPayment._id,
           details: {
+            billingSessionId: invoice.billingSessionId || null,
             amount: verifiedAmount,
             paymentStatus: 'PAID',
           },
@@ -882,9 +972,17 @@ export async function verifyCustomerFullBillRazorpayPayment(
       opts
     );
 
-    emitStaffEvent(invoice.restaurantId, 'staff:order-paid', { order: updatedOrder });
-    emitCustomerOrderEvent(updatedOrder, 'order:paid');
+    if (updatedBillingSession) {
+      emitBillingSessionEvent(updatedBillingSession);
+    }
+    emitStaffEvent(invoice.restaurantId, 'staff:order-paid', {
+      order: updatedOrder,
+      billingSession: updatedBillingSession,
+    });
+    emitCustomerOrderEvent(updatedOrder, 'order:paid', {
+      billingSession: updatedBillingSession,
+    });
 
-    return { order: updatedOrder, invoice: updatedInvoice };
+    return { order: updatedOrder, invoice: updatedInvoice, billingSession: updatedBillingSession };
   });
 }
